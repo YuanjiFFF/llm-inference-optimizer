@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+import struct
 import sys
 from collections import Counter
 from pathlib import Path
@@ -211,6 +212,113 @@ def index_summary(model):
         return {"status": "unreadable_invalid_or_oversized"}
 
 
+RAW_HEADER = struct.Struct("<7i")
+
+
+def raw_layout(path):
+    """Test the legacy llama2.c layout. Its seven integers carry no magic or model identity."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("expected regular file")
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("expected regular file")
+        data = os.read(fd, RAW_HEADER.size)
+    finally:
+        os.close(fd)
+    if len(data) != RAW_HEADER.size:
+        return dict(selection="invalid_header")
+    dim, ff, layers, heads, kv, signed_vocab, length = RAW_HEADER.unpack(data)
+    vocab = abs(signed_vocab)
+    if (min(dim, ff, layers, heads, kv, vocab, length) <= 0 or vocab >= 2**31
+            or dim % heads or heads % kv or (dim // heads) % 2):
+        return dict(selection="invalid_header")
+    width = dim // heads
+    # Embeddings, two RMS vectors per layer, Q/K/V/O, three FFN matrices,
+    # final RMS, two old RoPE tables, and (negative vocab only) a separate output head.
+    count = vocab * dim * (1 if signed_vocab > 0 else 2)
+    count += layers * (2 * dim + 2 * dim**2 + 2 * dim * width * kv + 3 * dim * ff)
+    count += dim + length * width
+    if st.st_size != RAW_HEADER.size + count * 4:
+        return dict(selection="size_mismatch")
+    dims = dict(hidden_size=dim, intermediate_size=ff, num_hidden_layers=layers,
+                num_attention_heads=heads, num_key_value_heads=kv, head_dim=width,
+                vocab_size=vocab, max_position_embeddings=length,
+                tie_word_embeddings=signed_vocab > 0)
+    return dict(selection="single", format="llama2.c-v0", storage_layout="float32_le",
+                dimensions=dims, file_bytes=st.st_size, evidence="header_and_size_only")
+
+
+def raw_candidate(folder, names=None, headers=False):
+    """Bounded direct directory only. Name and size hints never establish a file format."""
+    item = dict(runtime_verified=False)
+    try:
+        if names is None:
+            names = set()
+            with os.scandir(folder) as entries:
+                for i, entry in enumerate(entries):
+                    if i >= 5000:
+                        return None
+                    if not entry.name.startswith("."):
+                        names.add(entry.name)
+        bins = [n for n in names if n.lower().endswith(".bin")]
+        weights = [n for n in bins if not re.match(r"^(?:tok(?:enizer)?|vocab)(?:[0-9_.-]|$)", n, re.I)]
+        if not weights:
+            return None
+        if len(weights) != 1:
+            return dict(item, selection="ambiguous")
+        name = weights[0]
+        path = folder / name
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            return dict(item, selection="incomplete")
+        if not headers:
+            # Avoid selecting arbitrary data files or ordinary PyTorch checkpoints.
+            named = re.search(r"(?:\d+[kmbt]|^(?:model|weights|checkpoint|llama))[-_.0-9]*\.bin$", name, re.I)
+            if not named or st.st_size <= RAW_HEADER.size or (st.st_size - RAW_HEADER.size) % 4:
+                return None
+            return dict(item, selection="unverified", evidence="name_and_size_only")
+        item.update(raw_layout(path))
+        if item["selection"] == "single" and any(n.lower().endswith((".safetensors", ".gguf")) for n in names):
+            item.update(selection="conflict", conflicts=["multiple_weight_formats"])
+        return item
+    except (OSError, ValueError):
+        return dict(item, selection="incomplete")
+
+
+def inspect_raw(model, report, headers, source_config):
+    item = raw_candidate(model, headers=headers)
+    if not item:
+        return
+    if item["selection"] == "single":
+        conflicts = set()
+        if "config_unreadable_invalid_or_oversized" in report["issues"]:
+            conflicts.add("config")
+        for section in ("config", "text_config"):
+            config = report.get(section, {})
+            original = source_config if section == "config" else source_config.get("text_config")
+            for key, value in item["dimensions"].items():
+                if key in config and config[key] != value:
+                    conflicts.add(key)
+                if (isinstance(original, dict) and key in original and
+                        (type(original[key]) is not type(value) or original[key] != value)):
+                    conflicts.add(key)
+            if config.get("alias_conflicts"):
+                conflicts.add("alias_conflicts")
+        if conflicts:
+            item.update(selection="conflict", conflicts=sorted(conflicts))
+        elif "missing_config" in report["issues"]:
+            report["issues"].remove("missing_config")
+    elif "config" in report and item["selection"] != "conflict":
+        # A normal model directory may contain unrelated files such as PyTorch shards.
+        return
+    report["raw_checkpoint"] = item
+    if item["selection"] != "single":
+        report["issues"].append("raw_checkpoint_" + item["selection"])
+
+
 def scan(root, names):
     patterns = ROLES.copy()
     if names:
@@ -271,13 +379,14 @@ def scan(root, names):
     return {"files_read": nfiles, "skipped": skipped, "budget_exhausted": limited, "hints": hits}
 
 
-def inspect(model, framework):
+def inspect(model, framework, headers=False):
     report = {"evidence": "static_hints_only", "runtime_verified": False, "issues": []}
     names = set()
     if model is None or model.is_symlink() or not model.is_dir():
         report["issues"].append("model_directory_unavailable")
     else:
         report["index"] = index_summary(model)
+        cfg = {}
         try:
             cfg = obj(model / "config.json", 2 * MIB)
             if not cfg:
@@ -296,6 +405,7 @@ def inspect(model, framework):
             report["issues"].append("missing_config")
         except (OSError, ValueError, RecursionError):
             report["issues"].append("config_unreadable_invalid_or_oversized")
+        inspect_raw(model, report, headers, cfg)
     if framework is None or framework.is_symlink() or not framework.is_dir():
         report["issues"].append("framework_directory_unavailable")
     else:
@@ -399,6 +509,16 @@ def self_test(root):
         out = inspect(root, root)
         check("config" not in out and out["framework"]["files_read"] == 1)
     check(inspect(root, root)["framework"]["skipped"] >= 1)
+    # Header plus a sparse placeholder of the expected size tests layout only.
+    binary = root / "legacy"
+    binary.mkdir()
+    with (binary / "model.bin").open("wb") as stream:
+        stream.write(RAW_HEADER.pack(64, 172, 5, 8, 4, 512, 512))
+        stream.truncate(1056540)
+    check(raw_candidate(binary)["selection"] == "unverified")
+    item = raw_candidate(binary, headers=True)
+    check(item["selection"] == "single" and item["dimensions"]["head_dim"] == 8)
+    check(not item["runtime_verified"])
     return {"self_test": "pass", "synthetic": True}
 
 
@@ -406,6 +526,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", type=Path)
     ap.add_argument("--framework", type=Path)
+    ap.add_argument("--headers", action="store_true", help="check one legacy llama2.c binary header and file size")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--self-test", action="store_true")
@@ -416,7 +537,7 @@ def main():
         with TemporaryDirectory() as tmp:
             result = (demo if args.demo else self_test)(Path(tmp))
     elif args.model and args.framework:
-        result = inspect(args.model, args.framework)
+        result = inspect(args.model, args.framework, headers=args.headers)
     else:
         ap.error("--model and --framework are required together")
     print(json.dumps(result, ensure_ascii=False, indent=2))

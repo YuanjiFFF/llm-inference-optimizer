@@ -54,6 +54,25 @@ class ReportTests(unittest.TestCase):
         cli("report", "--demo", "--out", self.out, "--lang", "en", code=2)
         self.assertEqual(page, self.out.read_text("utf-8"))
 
+    def test_cpu_and_retry_evidence(self):
+        trace = self.root / "events.json"
+        trace.write_text(json.dumps([
+            dict(ph="X", pid=1, tid=1, cat="cpu_op", name="prefill", ts=0, dur=100),
+            dict(ph="X", pid=1, tid=1, cat="cpu_op", name="matmul", ts=1, dur=80),
+        ]))
+        profile = self.root / "cpu.json"
+        profile.write_text(cli("profile_trace", trace, "--json"))
+        tune = self.root / "trials.json"
+        tune.write_text(cli("autotune", "--demo"))
+        cli("report", tune, profile, "--out", self.out, "--lang", "en")
+        page = self.out.read_text(encoding="utf-8")
+        for label in ("Pooled median", "Aggregate change", "Noise margin", "matmul", "80%", "prefill"):
+            self.assertIn(label, page)
+        data = json.loads(profile.read_text())
+        data["cpu"]["operations"][0]["operation"] = "private-name"
+        profile.write_text(json.dumps(data))
+        cli("report", profile, "--out", self.root/"invalid.html", code=2)
+
     def test_invalid_inputs(self):
         source = self.root / "x.json"
         for raw in ("[]", '{"trials": NaN}', '{"key":3,"key":4}', '{"kind":"media"}',

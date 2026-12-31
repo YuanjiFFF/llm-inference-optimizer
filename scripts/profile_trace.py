@@ -12,6 +12,7 @@ import re
 import sys
 import zlib
 
+import engine_map
 import timeline as tl
 
 SCHEMA = "profile-trace-v1"
@@ -26,6 +27,12 @@ ACTIONS = {
     "host": "仅看到主机侧活动，补采设备时间线，区分提交、同步和排队。",
     "unknown": "先核对设备分组、未识别事件和重叠，再选更短的稳态窗口。",
 }
+
+# Only fixed tokens leave the profiler, even when reading an external source map.
+CPU_FOCUS = {op: "compute" for op in ("matmul", "gemv", "gemm", "dot", "rmsnorm", "softmax", "rope")}
+CPU_FOCUS.update(attention="attention", copy="memory", collective="unknown")
+ATEN = {"mm": "gemm", "bmm": "gemm", "addmm": "gemm", "mv": "gemv", "addmv": "gemv"}
+PHASES = {"prefill", "decode"}
 
 
 def require(condition):
@@ -66,10 +73,11 @@ def csv_events(text):
     require(set(columns) == {"ts", "dur"})
     for target, choices in (("name", ("opname", "kernelname", "name", "optype")),
                             ("cat", ("tasktype", "category", "cat", "type")),
-                            ("pid", ("processid", "pid")), ("device", ("deviceid", "device")),
+                            ("pid", ("processid", "pid")), ("tid", ("threadid", "tid")),
+                            ("device", ("deviceid", "device")),
                             ("rank", ("rankid", "rank"))):
         present = [x for x in choices if x in names]
-        if target in ("pid", "device", "rank"):
+        if target in ("pid", "tid", "device", "rank"):
             require(len(present) <= 1)
         if present:
             columns[target] = names.index(present[0])
@@ -150,7 +158,109 @@ def group_summary(group, rows):
                 bottleneck="unknown" if uncertain else hotspots[0]["category"], hotspots=hotspots)
 
 
-def analyze(events, synthetic=False, source="chrome-json", group=None):
+def source_indices(path):
+    """Join by canonical operation only. Never emit a project path or source text."""
+    obj = json.loads(tl.read(path, 4 << 20).decode("utf-8-sig"), object_pairs_hook=unique,
+                     parse_constant=invalid)
+    require(isinstance(obj, dict))
+    if "implementation" in obj:
+        require("kernels" not in obj and isinstance(obj["implementation"], dict))
+        obj = obj["implementation"]
+    kernels = obj.get("kernels")
+    require(isinstance(kernels, list) and len(kernels) <= 12)
+    indices = defaultdict(list)
+    for i, kernel in enumerate(kernels):
+        require(isinstance(kernel, dict) and isinstance(kernel.get("operation"), str))
+        if kernel["operation"] in CPU_FOCUS:
+            indices[kernel["operation"]].append(i)
+    return indices
+
+
+def cpu_label(name):
+    if not isinstance(name, str) or len(name) > 128:
+        return "other"
+    name = name.strip().lower()
+    if name in PHASES:
+        return name
+    if name.startswith("aten::"):
+        name = name[6:]
+        if name in ATEN:
+            return ATEN[name]
+    op = engine_map.operation_key(name)
+    return op if op in CPU_FOCUS else "other"
+
+
+def leaf_intervals(rows):
+    """Remove proper child intervals from their parents on one known CPU thread.
+
+    Crossing spans or conflicting labels for exactly the same span make stack
+    attribution ambiguous. Keep raw intervals for a conservative union instead.
+    """
+    stack, out = [], []
+    for start, stop, label in sorted(rows, key=lambda row: (row[0], -row[1])):
+        while stack and stack[-1][1] <= start:
+            _, end, kind, cursor = stack.pop()
+            if cursor < end:
+                out.append((cursor, end, kind))
+        if stack:
+            begin, end, kind, cursor = stack[-1]
+            if stop > end or (begin == start and end == stop and kind != label):
+                return rows
+            if cursor < start:
+                out.append((cursor, start, kind))
+            stack[-1] = (begin, end, kind, stop)
+        stack.append((start, stop, label, start))
+    out.extend((cursor, end, kind) for _, end, kind, cursor in stack if cursor < end)
+    return out
+
+
+def cpu_partition(rows, counts, field, host_us):
+    """One partition of host wall time, after taking the union across threads."""
+    if not rows:
+        return [], 0, host_us
+    stats = tl.summarize(rows, None, lambda _: 0, 20)
+    overlap = stats["multi_family_us"]
+    entries = [dict({field: e["family"]}, active_us=e["union_us"], exclusive_us=e["exclusive_us"],
+                    events=counts[e["family"]], share_pct=round(100 * e["exclusive_us"] / host_us, 4))
+               for e in stats["families"] if e["family"] != "other"]
+    unassigned = round(host_us - overlap - sum(r["exclusive_us"] for r in entries), 3)
+    return entries, overlap, unassigned
+
+
+def cpu_summary(hosts, host_us, clean, indices):
+    threads, phases, counts = defaultdict(list), [], Counter()
+    for start, stop, pid, tid, cat, name in hosts:
+        if cat in {"cpu", "cpu_op"}:
+            label = cpu_label(name)
+        else:
+            label = "other"
+            if cat not in {"host", "python", "python_function"}:
+                clean = False  # Runtime calls may imply missing accelerator traces.
+        counts[label] += 1
+        if label in PHASES:
+            phases.append((start, stop, label))
+        else:
+            threads[pid, tid].append((start, stop, label))
+    operations = []
+    for (pid, tid), rows in threads.items():
+        # Without both labels overlapping scopes might belong to different threads.
+        operations.extend(leaf_intervals(rows) if None not in (pid, tid) else rows)
+    ranked, overlap, unassigned = cpu_partition(operations, counts, "operation", host_us)
+    for item in ranked:
+        item["source_indices"] = indices.get(item["operation"], [])
+    phases, shared, rest = cpu_partition(phases, counts, "phase", host_us)
+    span = tl.us(max(h[1] for h in hosts) - min(h[0] for h in hosts))
+    gap = round(span - host_us, 3)
+    focus = "unknown"
+    if clean and ranked and len({h[2] for h in hosts}) == 1:
+        lead = ranked[0]
+        if lead["exclusive_us"] > max(host_us / 2, gap):
+            focus = CPU_FOCUS[lead["operation"]]
+    return dict(focus=focus, operations=ranked, overlap_us=overlap, unassigned_us=unassigned,
+                phases=phases, phase_overlap_us=shared, phase_unassigned_us=rest, gap_us=gap)
+
+
+def analyze(events, synthetic=False, source="chrome-json", group=None, indices=None):
     require(0 < len(events) <= tl.MAX_EVENTS)
     counts, groups, hosts, hardware = Counter(), defaultdict(list), [], set()
     for e in events:
@@ -178,7 +288,8 @@ def analyze(events, synthetic=False, source="chrome-json", group=None):
             counts["unclassified"] += 1
             continue
         if category == "host":
-            hosts.append((start, start + dur))
+            tid = tl.field(e, {}, ("tid",))
+            hosts.append((start, start + dur, pid, tid, tl.key_text(e.get("cat")), e.get("name")))
             counts["host"] += 1
             continue
         device = tl.field(e, args, ("Device Id", "Device ID", "device", "device_id", "deviceId"))
@@ -188,7 +299,7 @@ def analyze(events, synthetic=False, source="chrome-json", group=None):
         counts["device"] += 1
     require(hosts or groups)
     summaries = [group_summary(i, rows) for i, rows in enumerate(groups.values(), 1)]
-    host_us = tl.us(tl.host_coverage(hosts)(max(t for _, t in hosts))) if hosts else 0
+    host_us = tl.us(tl.host_coverage([h[:2] for h in hosts])(max(h[1] for h in hosts))) if hosts else 0
     warnings = []
     if counts["unclassified"]:
         warnings.append("部分完整事件未归类，请核对导出范围。")
@@ -209,10 +320,19 @@ def analyze(events, synthetic=False, source="chrome-json", group=None):
         hotspots = [dict(category="host", active_us=host_us, exclusive_us=host_us,
                          share_pct=100.0, events=len(hosts))]
         warnings.append("缺少可识别的设备活动，主机时间可能包含等待。")
+    extra, action = {}, ACTIONS[hint]
+    if scope == "host":
+        cpu = cpu_summary(hosts, host_us, not counts["unclassified"] and not hardware, indices or {})
+        extra["cpu"] = cpu
+        warnings.append("CPU 算子和阶段各自按主机活动时间统计，两表不能相加。缺少线程标识时仅取并集。")
+        if indices is not None:
+            warnings.append("源码索引从 0 开始。操作名匹配仅供排查，须核实实际调用路径。")
+        if cpu["focus"] != "unknown":
+            action = "若确认是纯 CPU 负载，" + ACTIONS[cpu["focus"]] + "有加速卡时先补采设备活动。"
     warnings.append("事件归类为启发式线索，不能据此估算提速，须关闭剖析后复测。")
     return dict(schema=SCHEMA, synthetic=synthetic, source=source, signal_scope=scope, bottleneck=hint,
                 active_us=active, selected_group=selected, host_active_us=host_us, counts=dict(counts),
-                groups=summaries, hotspots=hotspots, next_step=ACTIONS[hint], warnings=warnings)
+                groups=summaries, hotspots=hotspots, next_step=action, warnings=warnings, **extra)
 
 
 def demo():
@@ -230,6 +350,10 @@ def self_test():
     assert report["host_active_us"] == 100
     csv_data = "Device_id,Op Name,Task Type,Task Start Time(us),Task Duration(us)\n0,Gemm,AI_CORE,1,2\n"
     assert analyze(list(csv_events(csv_data)))["bottleneck"] == "compute"
+    phase = dict(ph="X", cat="cpu_op", pid=1, tid=1, name="prefill", ts=0, dur=10)
+    cpu = analyze([phase, dict(phase, name="matmul", dur=8)], indices={"matmul": [0]})["cpu"]
+    assert cpu["focus"] == "compute" and cpu["operations"][0]["source_indices"] == [0]
+    assert cpu["operations"][0]["share_pct"] == 80 and cpu["phases"][0]["exclusive_us"] == 10
     print("PASS · 流式时间线分类、CSV 单位、主机隔离和独占时间")
 
 
@@ -240,9 +364,11 @@ def main():
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--self-test", action="store_true")
     parser.add_argument("--group", type=int, help="select a device group, numbered from 1")
+    parser.add_argument("--source-map", type=Path, help="local engine-map or start JSON for CPU source indices")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
+        require(not args.source_map or args.file is not None)
         if args.self_test:
             self_test()
             return 0
@@ -250,15 +376,23 @@ def main():
             require(args.group in (None, 1))
             report = demo()
         else:
-            report = analyze(*read_profile(args.file), group=args.group)
+            indices = source_indices(args.source_map) if args.source_map else None
+            report = analyze(*read_profile(args.file), group=args.group, indices=indices)
     except (ValueError, OSError, RecursionError, OverflowError, DecimalException, csv.Error, zlib.error, EOFError):
-        print("无法分析。检查文件、单位标注、完整事件、分组序号和大小限制。", file=sys.stderr)
+        print("无法分析。检查文件、源码映射、单位标注、完整事件、分组序号和大小限制。", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     else:
         print("合成演示" if report["synthetic"] else "本地时间线")
         print("优先核查", report["bottleneck"], report["next_step"])
+        if "cpu" in report:
+            cpu = report["cpu"]
+            for key in ("operation", "phase"):
+                for item in cpu[key + "s"]:
+                    links = item.get("source_indices")
+                    print(f'  CPU {item[key]} 独占 {item["exclusive_us"]} µs  占主机活动 {item["share_pct"]:.2f}%',
+                          f'候选源码索引 {links}' if links else "")
         for item in report["groups"]:
             print(f'分组 {item["group"]}  活动 {item["active_us"]} µs  重叠 {item["overlap_us"]} µs')
             for row in item["hotspots"]:

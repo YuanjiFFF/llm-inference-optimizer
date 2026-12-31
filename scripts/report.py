@@ -98,6 +98,14 @@ def trials(data, t):
     decisions = dict(keep=("pos", t("保留","Keep")), rollback=("neg", t("回退","Rollback")), retry=("wait", t("复测","Retry")))
     goals = dict(tok_s="token/s", correct_per_s=t("答对/s","Correct/s"), e2e_p95_ms="E2E P95 · ms")
     reasons = dict(every_pair_improved=t("每对均改善","All pairs improved"), mixed_pairs=t("方向不一致","Mixed pairs"),
+                   pooled_improvement=t("合并复测后仍改善","Improved across trials"),
+                   order_effect=t("交换顺序后不稳定","Order-sensitive"),
+                   round_reversal=t("轮次间方向逆转","Direction changed"),
+                   severe_loss=t("单对退化过大","Large individual loss"),
+                   within_noise=t("未超出波动范围","Within noise"),
+                   pooled_loss=t("整体无净收益","No net gain"),
+                   aggregate_loss=t("汇总指标退化","Aggregate regression"),
+                   limited_pairs=t("小幅改善需补测","Small gain needs more pairs"),
                    quality_or_output_changed=t("质量或输出变化","Output or quality changed"), no_gain=t("无收益","No gain"),
                    request_failure=t("请求失败","Failed request"), state_mismatch=t("状态异常","State mismatch"))
     body = metrics((t("优化目标","Objective"), goals[data["goal"]]), (t("实验 / 预算","Trials / budget"),
@@ -107,13 +115,22 @@ def trials(data, t):
     rows, knobs = [], {}
     for r in history:
         css, decision = decisions[r["decision"]]
-        knob = knobs.setdefault(r["changed"], len(knobs)+1)
+        check(isinstance(r["changed"], str))
+        labels = r["changed"].split("+", 1)
+        knob = " + ".join(f"P{knobs.setdefault(name, len(knobs)+1)}" for name in labels)
         reason = " · ".join(reasons.get(v, t("核对约束","Review limits")) for v in r["reasons"][:4])
-        rows.append((fmt(r["trial"]), f"P{knob}", bar(r["gain_pct"], scale, "%", True),
-                     str(len(r["gains_pct"])), f'<strong class="{css}">{decision}</strong>', reason))
+        stats = r.get("evidence", {})
+        check(isinstance(stats, dict))
+        wins = f'{fmt(stats["wins"])} / {fmt(stats["pairs"])}' if stats.get("eligible") is True else "—"
+        rows.append((fmt(r["trial"]), knob, bar(r["gain_pct"], scale, "%", True),
+                     wins, fmt(stats.get("median_pct"), "%"), fmt(stats.get("aggregate_pct"), "%"),
+                     fmt(stats.get("noise_pct"), "%"),
+                     f'<strong class="{css}">{decision}</strong>', reason))
     if rows:
-        body += table([t("序号","Trial"),t("参数","Knob"),t("配对收益中位数","Median paired gain"),
-                       t("对数","Pairs"),t("决策","Decision"),t("原因","Reason")], rows)
+        body += table([t("序号","Trial"),t("参数","Knob"),t("当轮中位数","Round median"),
+                       t("合计胜出 / 对数","Wins / pooled pairs"),t("合并中位数","Pooled median"),
+                       t("汇总变化","Aggregate change"),t("波动幅度","Noise margin"),
+                       t("决策","Decision"),t("原因","Reason")], rows)
     pending = data["next_trial"] is not None
     body += '<p>' + (t("下一步测量候选。","Measure the candidate next.") if pending else
                       t("仍需独立验收。","Independent validation pending.")) + t(
@@ -140,6 +157,24 @@ def profile(data, t):
     if rows:
         body += table([t("组","Group"), t("类别","Category"), t("独占占比","Exclusive share"), t("独占 µs","Exclusive µs"),
                        t("组活动 µs","Group active µs"), t("组重叠 µs","Group overlap µs"), t("事件","Events")],rows)
+    if data.get("cpu"):
+        cpu = data["cpu"]
+        check(isinstance(cpu, dict))
+        allowed = {"matmul","gemm","gemv","dot","rmsnorm","softmax","attention","copy","collective","rope"}
+        for key, field, title in (("operations","operation",t("CPU 算子","CPU operation")),
+                                  ("phases","phase",t("CPU 阶段","CPU phase"))):
+            detail = []
+            for item in bounded(cpu[key], True):
+                name = item[field]
+                check(name in (allowed if key == "operations" else {"prefill","decode"}))
+                share = num(item["share_pct"])
+                check(share <= 100)
+                detail.append((escape(name), bar(share, 100, "%"), fmt(item["exclusive_us"]), fmt(item["events"])))
+            if detail:
+                body += table([title, t("主机独占占比","Exclusive host share"),t("独占 µs","Exclusive µs"),
+                               t("事件","Events")], detail)
+        body += "<p>" + t("算子与阶段分开统计，时间不可相加。",
+                          "Operations and phases partition the same timeline. Do not add them.") + "</p>"
     body += '<p>' + t("占比按各组活动时间计算，跨组不可相加。仅供定位，需关闭剖析复测。",
                       "Shares use each group’s active time. Keep groups separate. Retest with profiling off.") + '</p>'
     return t("时间线热点","Trace hotspots"), body

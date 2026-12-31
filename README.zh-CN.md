@@ -39,7 +39,9 @@ python3 inference_agent.py report cpu-trials.json --out cpu-trials.html
 
 打开 `cpu-trials.html`，看每个配置**为什么保留、复测或回退**。控制器先拦截会串请求的缓存实现，再用合成权重在本机 CPU 上交替测量正确复用缓存和全量重算的速度。每一轮从最近通过验证的版本开始。计时随机器负载变化，复跑时请换新文件名。
 
-接入真实框架时，Agent 根据项目整理[允许调整的参数和实验预算](references/autotune.md)，[读取性能时间线](references/profiling.md)，优先尝试最相关的一项改动。指定本地隔离执行器后，可连续运行配对实验，结果不稳定时复测一次，退化时回到保留配置，中断后能从私有记录恢复。也可以直接核验[原始压测日志](references/benchmark.md)。资源恢复由执行器负责，最终版本另用独立输入验收。
+接入真实框架时，Agent 根据项目整理[允许调整的参数和实验预算](references/autotune.md)，[读取性能时间线](references/profiling.md)，通过指定的本地执行器运行配对实验，也可以直接核验[原始压测日志](references/benchmark.md)。**复测会保留首轮证据**，同时检查两种执行顺序、基线波动、总吞吐和单次大幅退化。测过单项后还可试验允许的双参数组合。资源恢复由执行器负责，最终版本另用独立输入验收。
+
+旧计划默认沿用单参数搜索。升级后请使用新的状态文件，保留旧记录用于对照。
 
 ## 手头有什么，就从哪里开始
 
@@ -81,6 +83,15 @@ python3 inference_agent.py start --project "../my-engine" --goal optimize --no-q
 - 先看 `selected` 是否符合实际部署，再从 `notes` 查找配置冲突。
 - 如果有 `implementation.sites`，按候选文件和行号核对真实调用路径，再决定改哪里。
 - `questions` 中的问题优先从项目里查。静态扫描结束后，`runtime_verified` 仍为 `false`。
+
+**从耗时定位到源码行。** 如果是 CPU 推理框架，且已有本地 Chrome 时间线，可以用下面两条只读命令把测量结果和源码对应起来。
+
+```bash
+python3 inference_agent.py start --project "../my-engine" --goal optimize --json > source-map.json
+python3 inference_agent.py profile-trace trace.json.gz --source-map source-map.json --json > profile.json
+```
+
+用 `cpu.operations[].source_indices` 查询 `implementation.kernels`，找到候选定义、调用点、循环模式和验证建议。例如，按行读取的矩阵向量乘法可以试验按输出行分块，同时保持累加顺序。修改前先确认命中实际执行路径。针对旧版 llama2.c 权重，给第一条命令加 `--headers` 可核验 28 字节文件头和预期文件大小。模型身份和运行精度仍需另查。
 
 ## 从共享服务器开始
 

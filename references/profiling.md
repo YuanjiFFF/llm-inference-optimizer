@@ -29,3 +29,15 @@ Device_id,Op Name,Task Type,Task Start Time(us),Task Duration(us)
 `bottleneck` 给出优先核查方向。若重叠、空白大于等于最大独占时间，或首位并列、未知，先补证据。只有主机记录时 `host` 表示需要补采设备轨迹。搬运归为 `memory`，不能据此推断显存带宽饱和。阶段名与融合算子的归类需要现场核实。`synthetic=true` 表示内置演示或显式标记的合成 JSON，未标记文件的来源需另行核对。
 
 用[可逆实验](optimization.md)只改变一项参数，关闭剖析后复测同一负载。若要单独核对通信覆盖和时间窗口，参见[时间线检查](backends.md)。
+
+## 从 CPU 轨迹定位候选代码
+
+```bash
+python3 -B scripts/start.py --project ../my-engine --goal optimize --json > source-map.json
+python3 -B scripts/profile_trace.py trace.json.gz --source-map source-map.json --json > hotspot.json
+```
+
+- `--source-map` 读取同一次构建的启动 JSON 或 `engine-map` JSON（至多 4 MiB、12 项）。用 `cpu.operations[].source_indices` 从零开始索引 `implementation.kernels` 或 `kernels`。只按规范化的算子类别匹配，遇到多处定义还需用符号、调用栈或实际分派核实。
+- 主机轨迹中的完整 `cpu`、`cpu_op` 区间可用于划分算子。已知同一线程的正确嵌套事件计自身时间，交叉区间或未知线程保留重叠。不同线程按墙钟并集统计。只识别明确标为 `prefill` 或 `decode` 的阶段。`cpu.phases` 与 `cpu.operations` 分别覆盖同一段时间，不可相加。
+- 纯 CPU 场景下，领先算子的独占时间须超过主机活动的一半且大于总空隙，才可能给出明确的 `cpu.focus`。未分类事件、多进程或设备运行时信号会限制判断。顶层 `host` 保留原意。CPU 设备别名与 `operation` 的绑定方法见[自主实验](autotune.md)。
+- 确认路径后，记录实际维度、调用次数和精度，保留原路径。对照内层循环的访存顺序、归约和尾行，先用非整块输入比较输出与状态，再关闭采样对照计时。预排带来的额外内存和启动成本单列。

@@ -57,7 +57,9 @@ start 可用 --hardware 910b3 --features image,pdf 声明实际条件。device-c
 
 ## 用实测决定下一轮
 
-先用 autotune --cpu-lab 跑本地合成权重，观察缓存隔离失败和真实 CPU 计时如何改变决策。autotune --demo 只演示分支。用户项目采用 docs autotune 里的流程。由 Agent 从生效配置和约束生成有界参数表。先核实基线，再用 profile-trace 解析短时间线，设备侧用 device-cases --plan --profile 选择验证项。按 next_trial 执行单项配对实验。使用已审查的隔离适配器时，--runner 可连续执行并保留历史。中断后必须先复核实例与恢复状态。独立验收另做。
+先用 autotune --cpu-lab 跑本地合成权重，观察缓存隔离失败和真实 CPU 计时如何改变决策。autotune --demo 只演示分支。用户项目采用 docs autotune 里的流程。先核实基线，CPU 时间线用 profile-trace 读取并通过 --source-map 关联 start JSON。按 implementation.kernels 的调用点、循环形态和验证建议核实真实路径，编写可回退的候选和边界测试。设备侧用 device-cases --plan --profile 选择验证项。
+
+根据实现和约束生成有界参数表。按 operation 标明命中的算子，确认能安全共用且值得测试的参数对列入 interactions。按 next_trial 交替测量。复测时合并首轮证据并检查顺序、噪声和汇总指标。使用已审查的隔离适配器时，--runner 可连续执行并保留历史。中断后先复核实例与恢复状态。升级决策策略后另建状态，独立验收另做。
 
 图文和 PDF 用 media-report 核对完整流程，默认仅本地准备。用 report 生成中英文离线 HTML，具体参数见 docs profiling、docs multimodal、docs report。
 

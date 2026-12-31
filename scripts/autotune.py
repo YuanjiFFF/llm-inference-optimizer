@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Budgeted, resumable one-change experiments. Local decisions never deploy a service."""
+"""Budgeted, resumable paired experiments. Local decisions never deploy a service."""
 import argparse
 from contextlib import contextmanager
 import hashlib
+from itertools import combinations
 import json
 import math
 import os
@@ -14,6 +15,8 @@ import sys
 import tempfile
 
 SCHEMA = "autotune-v1"
+STATE = "autotune-state-v2"
+OPERATIONS = {"matmul", "rmsnorm", "softmax", "attention", "rope", "collective", "copy", "gemv", "gemm", "dot"}
 FOCUS = {"compute", "communication", "memory", "prefill", "decode", "attention", "host", "unknown"}
 GOALS = {"tok_s", "correct_per_s", "e2e_p95_ms"}
 LIMITS = {"e2e_p95_ms", "peak_mib", "first_p95_ms"}
@@ -63,14 +66,18 @@ def label(x):
 def template():
     return dict(context=dict(model="model-rev1", engine="engine-rev1", hardware="device-tp1",
                              precision="bf16", workload="mixed-c8-rev1"),
-                goal="tok_s", budget=6, repeats=3, limits={},
+                goal="tok_s", budget=6, repeats=3, limits={}, interactions=[], noise_pct=0,
                 space=dict(prefill_chunk=dict(focus="prefill", values=[512, 1024, 2048]),
                            graph_batch=dict(focus="decode", values=[8, 16, 32]),
                            prefetch=dict(focus="memory", values=[False, True])))
 
 
 def validate(plan):
-    need(set(plan) == set(template()), "use the --template fields exactly")
+    need(set(template()) - {"noise_pct", "interactions"} <= plan.keys() <= set(template()),
+         "use the --template fields")
+    noise = plan.get("noise_pct", 0)
+    need(type(noise) in (int, float) and math.isfinite(noise) and noise >= 0,
+         "noise_pct must be a finite non-negative A/A margin")
     ctx = plan["context"]
     need(isinstance(ctx, dict) and set(ctx) == set(template()["context"]) and
          all(label(x) for x in ctx.values()), "pin model, engine, hardware, precision and workload aliases")
@@ -86,47 +93,111 @@ def validate(plan):
         need(re.fullmatch(r"[a-z][a-z0-9_]{0,39}", name) and
              not re.search(r"quant|dtype|precision|speculat|weight|model|prompt|seed|sampling|output|temperature|eos", name),
              "only reversible performance knobs belong in space")
-        need(set(spec) == {"focus", "values"} and spec["focus"] in FOCUS, "invalid dimension")
+        need({"focus", "values"} <= spec.keys() <= {"focus", "values", "operation"}
+             and spec["focus"] in FOCUS, "invalid dimension")
+        if "operation" in spec:
+            need(isinstance(spec["operation"], str) and spec["operation"] in OPERATIONS,
+                 "use a canonical operation from the source map")
         choices = spec["values"]
         need(type(choices) is list and 2 <= len(choices) <= 32 and
              all(type(v) is type(choices[0]) and (type(v) is bool or
                  (type(v) is int and 0 <= v < 2**53) or label(v)) for v in choices)
              and len(set(choices)) == len(choices), "expected distinct homogeneous integer, bool or enum values")
+    allowed = plan.get("interactions", [])
+    if allowed != "auto":
+        need(type(allowed) is list and len(allowed) <= 64, "use approved dimension pairs or auto")
+        seen = set()
+        for pair in allowed:
+            need(type(pair) is list and len(pair) == 2 and all(type(k) is str and k in space for k in pair)
+                 and pair[0] != pair[1] and frozenset(pair) not in seen, "invalid or duplicate interaction")
+            seen.add(frozenset(pair))
 
 
-def profile_hint(report):
+def profile_hint(report, plan=None):
     need(report.get("schema") == "profile-trace-v1" and report.get("synthetic") is False
          and report["bottleneck"] in FOCUS, "use a measured profile-trace report")
-    return dict(focus=report["bottleneck"], source=sha(report))
+    hint = dict(focus=report["bottleneck"], source=sha(report))
+    cpu = report.get("cpu") or {}
+    if (plan and re.fullmatch(r"cpu(?:[._+-].*)?", plan["context"]["hardware"], re.I)
+            and hint["focus"] == "host" and not report.get("groups")
+            and cpu.get("focus") in FOCUS - {"host", "unknown"} and cpu.get("operations")):
+        need(isinstance(cpu["operations"], list) and isinstance(cpu["operations"][0], dict),
+             "invalid CPU hotspots")
+        operation = cpu["operations"][0].get("operation")
+        if operation in OPERATIONS:
+            hint["operation"] = operation
+        if any(spec["focus"] == cpu["focus"] for spec in plan["space"].values()):
+            hint["focus"] = cpu["focus"]
+    return hint
 
 
 def starting(plan):
     return {k: spec["values"][0] for k, spec in plan["space"].items()}
 
 
-def pick(plan, best, history, focus):
+def interaction(plan, best, history, permitted, focus):
+    """Probe a missing fourth cell only after two comparable, safe singletons."""
+    allowed = plan.get("interactions")
+    if not allowed:
+        return None
+    # Spend at most two new joint proposals, retries count toward the global budget too.
+    if sum(t["reason"] == "interaction" for t in history) >= 2:
+        return None
+    singles = [t for t in history if t["base"] == best and t["decision"] == "rollback"
+               and t["changed"] in best and t["evidence"].get("eligible")]
+    options = []
+    for a, b in combinations(singles, 2):
+        x, y = a["changed"], b["changed"]
+        if x == y or (allowed != "auto" and [x,y] not in allowed and [y,x] not in allowed):
+            continue
+        candidate = {**best, x:a["candidate"][x], y:b["candidate"][y]}
+        if not permitted(candidate):
+            continue
+        match = focus != "unknown" and any(plan["space"][k]["focus"] == focus for k in (x,y))
+        key = "+".join(sorted([x,y]))
+        # Prefer measured, smaller penalties if several pairs are plausible.
+        cost = -min(a["evidence"]["median_pct"], b["evidence"]["median_pct"])
+        options.append(((not match, cost, key, a["trial"], b["trial"]), key, candidate, "interaction"))
+    return min(options)[1:] if options else None
+
+
+def pick(plan, best, history, focus, operation=None):
     """Coordinate search. Changes are relative to the retained config, never the last failed trial."""
     seen = {sha(starting(plan))} | {sha(t["candidate"]) for t in history}
     last = history[-1] if history else None
     if last and last["decision"] == "retry":
         return last["changed"], last["candidate"], "repeat_mixed_pairs"
+    # Quarantine the failing change, including a tuple, across later incumbents.
+    blocked = [tuple((k, t["candidate"][k]) for k in t["changed"].split("+"))
+               for t in history if not t["evidence"]["eligible"]]
+
+    def permitted(candidate):
+        return sha(candidate) not in seen and not any(
+            all(candidate[key] == value for key, value in failure) for failure in blocked)
     options = []
     for key, spec in sorted(plan["space"].items()):
         past = [t for t in history if t["changed"] == key]
         matched = focus != "unknown" and focus == spec["focus"]
-        wins = [t["gain_pct"] for t in past if t["decision"] == "keep"]
+        exact = operation is not None and operation == spec.get("operation")
+        wins = [t["evidence"]["median_pct"] for t in past if t["decision"] == "keep"]
         # Try an untested dimension before repeating failed ones. Learn only within this plan.
         confidence = (1 + len(wins)) / (2 + len(past))
-        rank = (2 if matched else 0) + confidence + (0.25 if not past else 0)
+        rank = (4 if exact else 0) + (2 if matched else 0) + confidence + (0.25 if not past else 0)
         if wins:
             rank += min(0.5, statistics.median(wins) / 100)
         vals = spec["values"]
         for i, v in enumerate(vals):
             candidate = {**best, key: v}
-            if sha(candidate) in seen:
+            if not permitted(candidate):
                 continue
             reason = "profile_" + focus if matched else ("explore" if not past else "history")
+            if exact:
+                reason = "operation_" + operation
             options.append(((-rank, abs(i - vals.index(best[key])), key, i), key, candidate, reason))
+    if not options or len(history) == plan["budget"] - 1:
+        joint = interaction(plan, best, history, permitted, focus)
+        if joint:
+            return joint
     if options:
         return min(options)[1:]
     return None
@@ -136,14 +207,14 @@ def propose(plan, best, history, hint):
     if len(history) >= plan["budget"]:
         return None
     focus = hint["focus"] if hint else "unknown"
-    choice = pick(plan, best, history, focus)
+    choice = pick(plan, best, history, focus, hint.get("operation") if hint else None)
     if choice is None:
         return None
     key, candidate, why = choice
     request = dict(trial=len(history)+1, context=plan["context"], goal=plan["goal"], limits=plan["limits"],
                    base=best, candidate=candidate, changed=key, reason=why,
                    order=["AB" if (i + len(history)) % 2 == 0 else "BA" for i in range(plan["repeats"])])
-    request["ticket"] = sha([SCHEMA, plan, request, hint, [t["proof"] for t in history]])
+    request["ticket"] = sha([STATE, plan, request, hint, [t["proof"] for t in history]])
     return request
 
 
@@ -161,7 +232,7 @@ def metric(row, plan):
     return (row["workload_sha256"], row["count"], row["output_sha256"], row["correct"])
 
 
-def decide(plan, request, reply, reference):
+def assess(plan, request, reply, reference, prior=None):
     need(set(reply) == {"ticket", "state_ok", "restored", "pairs"}, "unexpected or synthetic trial envelope")
     need(reply["ticket"] == request["ticket"], "stale trial ticket")
     need(reply.get("restored") is True, "restore not confirmed, inspect the isolated runner before resuming")
@@ -171,7 +242,7 @@ def decide(plan, request, reply, reference):
         reasons.add("state_mismatch")
     pairs = reply.get("pairs")
     if pairs == [] and reasons:
-        return "rollback", sorted(reasons), [], reference
+        return "rollback", sorted(reasons), [], reference, dict(eligible=False)
     need(type(pairs) is list and len(pairs) == plan["repeats"], "incomplete paired evidence")
     gains = []
     for pair, order in zip(pairs, request["order"]):
@@ -201,12 +272,70 @@ def decide(plan, request, reply, reference):
         need(math.isfinite(gain), "invalid percentage")
         gains.append(gain)
     if reasons:
-        return "rollback", sorted(reasons), gains if len(gains) == len(pairs) else [], reference
-    if min(gains) > 0:
-        return "keep", ["every_pair_improved"], gains, reference
-    if max(gains) > 0 and request["reason"] != "repeat_mixed_pairs" and request["trial"] < plan["budget"]:
-        return "retry", ["mixed_pairs"], gains, reference
-    return "rollback", ["mixed_pairs" if max(gains) > 0 else "no_gain"], gains, reference
+        complete = gains if len(gains) == len(pairs) else []
+        return "rollback", sorted(reasons), complete, reference, dict(eligible=False)
+    need((request["reason"] == "repeat_mixed_pairs") == (prior is not None),
+         "a retry requires its original evidence")
+    if prior is not None:
+        need(prior["decision"] == "retry" and prior["base"] == request["base"]
+             and prior["candidate"] == request["candidate"] and prior["trial"] + 1 == request["trial"],
+             "retry mismatch")
+    base = [pair["base"][plan["goal"]] for pair in pairs]
+    candidate = [pair["candidate"][plan["goal"]] for pair in pairs]
+    median = statistics.median
+    center = median(base)
+    jitter = 100 * median([abs(v - center) for v in base]) / center
+    margin = max(jitter, plan.get("noise_pct", 0), prior["evidence"]["noise_pct"] if prior else 0)
+    need(math.isfinite(margin), "invalid baseline spread")
+    pooled = (prior["gains_pct"] if prior else []) + gains
+    order = (prior["order"] if prior else []) + request["order"]
+    by_order = {k:median([v for v, side in zip(pooled, order) if side == k]) for k in ("AB","BA")}
+    # An extreme slowdown can dominate total time even if the average ratio looks good.
+    # With identical workload and output, the time per unit is the reciprocal rate.
+    # For a latency goal compare the means of the reported P95s, never infer a global P95.
+    latency = plan["goal"] == "e2e_p95_ms"
+    prev = prior["evidence"] if prior else {}
+    def cost(values, arm):
+        samples = values if latency else [1.0 / v for v in values]
+        total = math.fsum(samples) + prev.get(arm + "_cost", 0)
+        need(number(total), "invalid aggregate cost")
+        return total
+    left, right = cost(base, "base"), cost(candidate, "candidate")
+    aggregate = 100 * (1 - right/left if latency else left/right - 1)
+    need(math.isfinite(aggregate), "invalid aggregate gain")
+    stats = dict(eligible=True, pairs=len(pooled), wins=sum(x > 0 for x in pooled),
+                 median_pct=median(pooled), mean_pct=statistics.mean(pooled), worst_pct=min(pooled),
+                 order_medians_pct=by_order, noise_pct=margin, base_cost=left, candidate_cost=right,
+                 aggregate_pct=aggregate)
+    # Conservative screening heuristics, not a confidence interval or a release decision.
+    if max(pooled) <= 0:
+        reasons.add("no_gain")
+    else:
+        if stats["wins"] * 5 < 4 * len(pooled) or (prior is None and min(pooled) <= 0):
+            reasons.add("mixed_pairs")
+        if stats["median_pct"] <= margin or stats["mean_pct"] <= margin:
+            reasons.add("within_noise" if stats["mean_pct"] > 0 else "pooled_loss")
+        if aggregate <= margin:
+            reasons.add("aggregate_loss" if aggregate <= 0 else "within_noise")
+        if min(by_order.values()) <= 0:
+            reasons.add("order_effect")
+        if prior and min(prior["gain_pct"], median(gains)) <= 0:
+            reasons.add("round_reversal")
+        if min(pooled) < -2 * max(stats["median_pct"], 0):
+            reasons.add("severe_loss")
+        # Small but repeatable gains remain eligible. Ask for at least five pairs.
+        if stats["median_pct"] <= 1 and len(pooled) < 5:
+            reasons.add("limited_pairs")
+    if not reasons:
+        verdict = "pooled_improvement" if prior else "every_pair_improved"
+        return "keep", [verdict], gains, reference, stats
+    retry = not prior and request["trial"] < plan["budget"] and max(pooled) > 0
+    return ("retry" if retry else "rollback"), sorted(reasons), gains, reference, stats
+
+
+def decide(plan, request, reply, reference, prior=None):
+    """Single-ticket API. Full sessions reconstruct prior measurements via replay."""
+    return assess(plan, request, reply, reference, prior)[:4]
 
 
 def replay(plan, events, hint=None, synthetic=False):
@@ -219,17 +348,18 @@ def replay(plan, events, hint=None, synthetic=False):
         req = propose(plan, best, history, context)
         need(req is not None, "event after search completed")
         reply = event["reply"]
-        decision, reasons, gains, reference = decide(plan, req, reply, reference)
+        prior = history[-1] if history and history[-1]["decision"] == "retry" else None
+        decision, reasons, gains, reference, evidence = assess(plan, req, reply, reference, prior)
         if decision == "keep":
             best = req["candidate"]
         previous = None if decision == "keep" else context
         history.append(dict(trial=req["trial"], changed=req["changed"], candidate=req["candidate"],
                             base=req["base"], reason=req["reason"], decision=decision, reasons=reasons,
                             gains_pct=gains, gain_pct=statistics.median(gains) if gains else None,
-                            retained=best, proof=sha(event)))
+                            retained=best, order=req["order"], evidence=evidence, proof=sha(event)))
     hint = hint or previous
     trial = propose(plan, best, history, hint)
-    return dict(schema=SCHEMA, synthetic=synthetic, goal=plan["goal"], budget=plan["budget"],
+    return dict(schema=SCHEMA, policy=STATE, synthetic=synthetic, goal=plan["goal"], budget=plan["budget"],
                 plan_sha256=sha(plan), retained=best, history=history, next_trial=trial,
                 status="measure" if trial else "independent_validation_required",
                 stop_reason=None if trial else ("budget" if len(events) == plan["budget"] else "neighborhood_exhausted"),
@@ -356,9 +486,10 @@ def demo():
 
 def read_state(path, plan):
     if not path.exists():
-        return dict(schema=SCHEMA, plan_sha256=sha(plan), events=[], runner=None)
+        return dict(schema=STATE, plan_sha256=sha(plan), events=[], runner=None)
     data = load(path)
-    need(data.get("schema") == SCHEMA and data["plan_sha256"] == sha(plan), "plan or context changed, use a fresh state file")
+    need(data.get("schema") == STATE and data["plan_sha256"] == sha(plan),
+         "policy, plan or context changed, keep the old records and use a fresh state file")
     need(data.get("checksum") == sha([data["events"], data["runner"]]), "history checksum changed")
     return data
 
@@ -417,7 +548,7 @@ def session(args, plan):
         pending.unlink()
     elif args.confirm_restored:
         raise ValueError("no interrupted trial")
-    hint = profile_hint(load(args.profile)) if args.profile else None
+    hint = profile_hint(load(args.profile), plan) if args.profile else None
     result, hint = replay(plan, events, hint)
     if not (args.runner or args.feedback or args.compare_plan):
         return result
