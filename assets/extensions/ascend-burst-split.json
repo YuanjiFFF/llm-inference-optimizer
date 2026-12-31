@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "ascend-burst-split",
+  "title": "突发请求要分清批次切分和执行器变化",
+  "stage": "serving",
+  "match": {
+    "engine": "vllm-ascend",
+    "model": "deepseek-v3.2-w8a8",
+    "tp": 8,
+    "concurrency": [
+      4
+    ]
+  },
+  "requires": [
+    "quantization",
+    "speculative"
+  ],
+  "revision": 1,
+  "evidence": "published",
+  "source": "vLLM Ascend #21760 更正后的证据 A 和 B。同镜像将 VLLM_USE_V2_MODEL_RUNNER 从 0 切到 1。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/vllm-project/vllm-ascend/issues/21760"
+  ],
+  "trial": "固定请求顺序和到达偏移，在独立实例切换执行器，记录路由副本及每批实际合并方式。",
+  "verify": "先报全部交替轮次，再报告分组频率与分层结果。复核流事件是否含首个有效内容，检查逐题输出与错误。",
+  "rollback": "若分组不平衡或同组样本不足，撤回单独归因，保留整体服务差异。",
+  "retry_if": "到达率、路由器或预填充调度改变时复测。",
+  "case": {
+    "kind": "community",
+    "location": "vLLM Ascend #21760 更正后的证据 A 和 B",
+    "setup": "Atlas 800T A3，16×64 GB，vLLM 与适配插件 0.30.0，DP2、TP8、EP、MTP3，关前缀缓存。",
+    "load": "A 为精确 2048 入、最多 32 出、并发 4、预热 1 批测 5 批。B 为约 2057 入，每侧 26 批，只在同为 1+3 的子集比较。",
+    "change": "同镜像将 VLLM_USE_V2_MODEL_RUNNER 从 0 切到 1。",
+    "limits": "A 取每批最晚首个流事件再取中位数。B 的 1+3 子集样本数为 12 和 24，2+2 频率从 14/26 降至 2/26。作者更正了初始比较，未能证实稳定吞吐回退。",
+    "pairs": [
+      {
+        "metric": "A，批内最晚首事件的中位数",
+        "unit": "s",
+        "before": 1.32,
+        "after": 1.97
+      },
+      {
+        "metric": "B，1+3 子集吞吐中位数",
+        "unit": "tok/s",
+        "before": 41.6,
+        "after": 42.7
+      },
+      {
+        "metric": "B，1+3 子集批尾 TTFT 中位数",
+        "unit": "s",
+        "before": 2.41,
+        "after": 2.369
+      }
+    ]
+  }
+}

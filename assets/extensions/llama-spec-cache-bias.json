@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "id": "llama-spec-cache-bias",
+  "title": "重复请求可能放大推测解码的版本差距",
+  "stage": "serving",
+  "match": {
+    "engine": "llama.cpp",
+    "hardware": "rx-9070-xt",
+    "model": "qwen3-4b"
+  },
+  "requires": [
+    "quantization",
+    "speculative"
+  ],
+  "revision": 1,
+  "evidence": "published",
+  "source": "llama.cpp #25908，2026-07-30 第二次更正。服务端计时从 b8400 对比到 b10194，两侧都用了推测解码。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/ggml-org/llama.cpp/issues/25908"
+  ],
+  "trial": "先审查缓存命中、不同请求前缀重合度及版本参数映射。另设同构建无推测组测真实净收益。",
+  "verify": "区分冷、热、重复与全新请求。核对每题接受率、验证成本、实际 token 数、输出和客户端总时间。",
+  "rollback": "发现跨请求污染或重复输入偏差即撤回原加速结论，保留异常样本。",
+  "retry_if": "缓存策略、草稿模型或真实流量重复率变化后重试。",
+  "case": {
+    "kind": "community",
+    "location": "llama.cpp #25908，2026-07-30 第二次更正",
+    "setup": "Windows Vulkan，RX 9070 XT，Qwen3-4B Q4_K_M 与 Qwen3-0.6B Q8_0 草稿模型。",
+    "load": "最大草稿 48，概率下限 0.75，温度 0。各组重载，丢弃 3 次预热，按 ABBA 次序比较。",
+    "change": "服务端计时从 b8400 对比到 b10194，两侧都用了推测解码。",
+    "limits": "重复输入组受旧版草稿缓存影响，专用于暴露偏差。只能在各自流量内比较版本。没有无推测对照，不能推断推测本身收益。",
+    "pairs": [
+      {
+        "metric": "10 个不同提示，服务端生成",
+        "unit": "tok/s",
+        "before": 142.6,
+        "after": 122.8
+      },
+      {
+        "metric": "重复同一提示 10 次，偏差示例",
+        "unit": "tok/s",
+        "before": 1108.2,
+        "after": 127.8
+      }
+    ]
+  }
+}

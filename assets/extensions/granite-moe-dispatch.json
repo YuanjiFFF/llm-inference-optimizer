@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "granite-moe-dispatch",
+  "revision": 1,
+  "title": "转换 Granite MoE 后核对专家分派和缩放",
+  "stage": "correctness",
+  "match": {"model_type": "granitemoe"},
+  "requires": [],
+  "evidence": "observed",
+  "source": "Granite 3.0 1B A400M Instruct 本地 CPU FP32 实测，Transformers 5.4.0 对照 llama-cpp-python 0.3.38。23 个位置、24 层、每层从 32 个专家选 8 个。两种实现分别在入选后做 softmax、全体先做 softmax 再对入选权重归一。实测 552 个路由点专家集合及顺序一致，不能外推到其他变体或低精度。",
+  "citations": [
+    "https://huggingface.co/ibm-granite/granite-3.0-1b-a400m-instruct/blob/ffec3c35bdfd97a06f0b4cd5fcc92cd9b1584445/config.json",
+    "https://github.com/ggml-org/llama.cpp/blob/f5e6915c28f10330885fcb9243a93ae98d3115ab/conversion/granite.py",
+    "https://github.com/ggml-org/llama.cpp/blob/f5e6915c28f10330885fcb9243a93ae98d3115ab/src/llama-graph.cpp"
+  ],
+  "checked": "2026-12-29",
+  "trial": "先跟到真实加载分支，核对四个倍率与 logits 的除法方向。查 gate/up 是否先合并再拆分、Q/K 旋转通道布局、输出头共享。只在核实实际路由层与专家 ID 后生成对应计划。",
+  "verify": "恢复排序前的入选编号和合并系数，用独立输入步骤逐层对齐。按请求重排单独和合批记录。核实末位分数和自由生成，区分共同错答与转换后新增错误。",
+  "rollback": "存在未解释的专家、权重、分数或回答偏差时回到源模型和已验证的执行路径，保留首次异常的输入与层号。",
+  "retry_if": "模型修订、归一化策略、权重转换器或后端变化后重新检查。"
+}

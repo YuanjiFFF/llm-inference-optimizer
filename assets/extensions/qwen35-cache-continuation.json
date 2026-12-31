@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "qwen35-cache-continuation",
+  "revision": 1,
+  "title": "核对已有缓存的多 token 续写",
+  "stage": "correctness",
+  "match": {"model_type": "qwen3_5", "features": ["linear_attention", "full_attention"]},
+  "requires": [],
+  "evidence": "observed",
+  "source": "Qwen3.5-0.8B 纯文本在 Transformers 5.4.0、PyTorch CPU FP32 回退路径的本地观察。已有前缀后追加多个 token 时，原路径在 18 次固定前缀对照中有 6 次首选 token 不同。其他版本、设备与变体需重测。链接只说明结构和代码。",
+  "citations": [
+    "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/2fc06364715b967f1860aea9cf38778875588b17/config.json",
+    "https://github.com/huggingface/transformers/blob/v5.4.0/src/transformers/models/qwen3_5/modeling_qwen3_5.py"
+  ],
+  "checked": "2026-12-29",
+  "trial": "核对当前版本多 token 续写分支是否保留卷积窗口且向分块内核传递递归初态。用整段重算、单步追加和多步追加对照，跨越实际卷积宽度与内核分块边界。",
+  "verify": "从运行层序和独立请求清单确定预期覆盖。固定后续输入核验各层卷积、递归、K、V 和末位分数。检查共享前缀未变，再自由生成并判分。",
+  "rollback": "若任一有效状态出现未解释差异，丢弃污染的缓存，回到整段重算。不得在共享在线实例上临时替换方法。",
+  "retry_if": "模型实现、内核或状态管理变化时复测。旧版本的故障结论不能直接用于新版。"
+}

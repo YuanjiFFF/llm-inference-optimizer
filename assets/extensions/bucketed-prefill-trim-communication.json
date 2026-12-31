@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "bucketed-prefill-trim-communication",
+  "revision": 1,
+  "title": "保持计算形状，仅缩短纯填充部分的通信",
+  "stage": "communication",
+  "match": {
+    "features": [
+      "bucketed-prefill",
+      "mixed-length"
+    ]
+  },
+  "requires": [],
+  "evidence": "hypothesis",
+  "source": "从分桶预填充实验提炼的跨模型候选，其他后端的收益尚未验证。",
+  "trial": "先证明填充区域不会参与有效结果或状态更新。各卡对齐有效范围和集合通信次序，保持计算形状与归约语义，只缩短传输范围。",
+  "verify": "在分桶边界及混批换序时比对有效行、缓存和续写。计入打包、同步和复原成本，比较未被计算覆盖的通信等待和整轮耗时。",
+  "rollback": "若各卡范围不一致、有效状态变化或净耗时未改善，恢复完整通信。",
+  "retry_if": "纯填充占比、未覆盖通信时间或打包成本显著变化时复测。"
+}

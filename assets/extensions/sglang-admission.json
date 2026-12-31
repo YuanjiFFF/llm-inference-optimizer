@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "sglang-admission",
+  "revision": 1,
+  "title": "区分 SGLang 的排队、过度预留与请求撤回",
+  "stage": "serving",
+  "match": {
+    "engine": "sglang"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "SGLang 调优文档建议结合队列、缓存利用率和撤回日志判断准入是否过于保守。固定输出与自然结束可能走不同的估算路径。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://docs.sglang.io/docs/advanced_features/hyperparameter_tuning"
+  ],
+  "trial": "先核实当前版本和启动后实际生效的 schedule-conservativeness。若排队持续且缓存空余，试小幅降低保守度。缓存紧张并频繁撤回则反方向试。其余参数固定。",
+  "verify": "逐轮记录在途数、队列、KV 使用、撤回、总输出量和尾延迟。将自然结束与强制等长分开统计，复核单批上限与实际设备批量。",
+  "rollback": "撤回增多、显存余量异常、调度停顿或服务目标回退时恢复原值。",
+  "retry_if": "调度版本、最大输出长度、实际结束分布或可用缓存改变时重新测。"
+}

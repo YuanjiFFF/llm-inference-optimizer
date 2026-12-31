@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "llama-fa-long",
+  "title": "短测与长输入联测的收益可能相反",
+  "stage": "prefill",
+  "match": {
+    "engine": "llama.cpp",
+    "hardware": "rtx-2060",
+    "precision": "q4_k_s"
+  },
+  "requires": [
+    "quantization"
+  ],
+  "revision": 1,
+  "evidence": "published",
+  "source": "llama.cpp #10005，Dampfinchen 的第 14 条回复。只切换 Flash Attention，从 -fa 0 到 -fa 1。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/ggml-org/llama.cpp/issues/10005"
+  ],
+  "trial": "固定精度与卸载层数，比较同设备开关，加入短、长输入及真实请求混合。",
+  "verify": "逐次确认实际后端与落到 CPU 的层，单独计长上下文的逐步解码，检查 KV 读写及回答质量。",
+  "rollback": "长输入变慢时保留原配置，未验证前不按长度自动切换。",
+  "retry_if": "全量卸载或实现版本变化时重试。",
+  "case": {
+    "kind": "community",
+    "location": "llama.cpp #10005，Dampfinchen 的第 14 条回复",
+    "setup": "Mistral Nemo Instruct 2407 Q4_K_S，RTX 2060，CUDA，构建 2f8bd2b9。",
+    "load": "llama-bench，-ngl 17，部分卸载。分开看 pp512、tg128 和 -pg 8096,128。",
+    "change": "只切换 Flash Attention，从 -fa 0 到 -fa 1。",
+    "limits": "tg128 独立生成未承接长前缀。最后一行是长输入与生成合测，不能据此报告纯解码降幅。原帖有波动值，未验证答案。",
+    "pairs": [
+      {
+        "metric": "独立 pp512",
+        "unit": "tok/s",
+        "before": 451.15,
+        "after": 474.73
+      },
+      {
+        "metric": "独立 tg128",
+        "unit": "tok/s",
+        "before": 5.1,
+        "after": 5.25
+      },
+      {
+        "metric": "联测 pp8096+tg128",
+        "unit": "tok/s",
+        "before": 137.83,
+        "after": 98.21
+      }
+    ]
+  }
+}

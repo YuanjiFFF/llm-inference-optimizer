@@ -1,0 +1,11 @@
+interface:
+  display_name: LLM Inference Optimizer
+  short_description: 适配模型和自研框架，验证国产卡上的文本、图片与文档推理质量和速度
+  default_prompt: 使用 $llm-inference-optimizer 识别并适配当前项目，在保证质量的前提下尽量提速。只问影响下一步且无法确认的信息。
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

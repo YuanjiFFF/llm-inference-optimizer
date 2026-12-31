@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "ascend-aclgraph-shapes",
+  "revision": 1,
+  "title": "按实际设备批量复核 ACL Graph 档位",
+  "stage": "decode",
+  "match": {
+    "engine": "vllm",
+    "features": [
+      "aclgraph"
+    ]
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "vLLM Ascend 设计文档说明图捕获使用有限形状集合。超出覆盖范围可能回退到即时执行，设备资源也会限制实际可捕获的形状。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://docs.vllm.ai/projects/ascend/en/main/developer_guide/Design_Documents/ACL_Graph.html"
+  ],
+  "trial": "统计实际批量、补齐行、图命中和回退原因。只为高频且开销明显的缺口增加一个当前版本支持的档位，不把客户端并发直接当作图形状。",
+  "verify": "测档位前后各一档，检查动态缩批和状态换槽。分别比较首次捕获成本、图内存、可用缓存、稳态每步耗时和整轮尾延迟。",
+  "rollback": "若捕获失败、资源不足或缓存容量下降抵消收益，恢复原档位和可运行回退路径。",
+  "retry_if": "版本、并行度、设备资源或服务批量分布变化后重新采样。"
+}

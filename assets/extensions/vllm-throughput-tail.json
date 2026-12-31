@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "id": "vllm-throughput-tail",
+  "title": "吞吐模式和序列上限需要拆开验证",
+  "stage": "serving",
+  "match": {
+    "engine": "vllm",
+    "hardware": "h100",
+    "model": "qwen3.5-9b",
+    "engine_version": "0.17.1"
+  },
+  "requires": [],
+  "revision": 1,
+  "evidence": "published",
+  "source": "GPUStack 的 Experimental Setup 及 Other Benchmark Cases 下的 Throughput Profile。基线解析器 qwen3、上下文 32768，候选同时设置吞吐模式与最大序列数 512。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://docs.gpustack.ai/latest/performance-lab/qwen3.5-9b/h100/"
+  ],
+  "trial": "从启动日志读取两参数的实际默认值。按本机可用显存和约束选上限，对两个开关做原版、各单开、同开四组。",
+  "verify": "用相同到达计划复核完成数、整轮墙钟、每秒正确数、首段和全程尾延迟。确认指标分母相同。",
+  "rollback": "若收益来自分母变化或等待和显存压力不符合业务要求，回退。",
+  "retry_if": "服务版本、请求类型或内存预算变化时重试。",
+  "case": {
+    "kind": "third-party",
+    "location": "GPUStack 的 Experimental Setup 及 Other Benchmark Cases 下的 Throughput Profile",
+    "setup": "Qwen3.5-9B，H100 80GB HBM3，vLLM 0.17.1。",
+    "load": "随机 1024 入、128 出，种子 42，计划 1000 req/s 共 1000 请求，最大并发 512。",
+    "change": "基线解析器 qwen3、上下文 32768，候选同时设置吞吐模式与最大序列数 512。",
+    "limits": "两项联动，不可单独归因。页面的 token/s 与总量除以全程口径不符，仅使用请求吞吐及延迟。成功完成不等于答对。",
+    "pairs": [
+      {
+        "metric": "请求吞吐",
+        "unit": "req/s",
+        "before": 23.26,
+        "after": 25.55
+      },
+      {
+        "metric": "全程 P99",
+        "unit": "s",
+        "before": 36.4,
+        "after": 31.36
+      },
+      {
+        "metric": "平均 TTFT",
+        "unit": "ms",
+        "before": 4433.02,
+        "after": 4731.56
+      },
+      {
+        "metric": "平均 TPOT",
+        "unit": "ms",
+        "before": 34.63,
+        "after": 36.97
+      }
+    ]
+  }
+}

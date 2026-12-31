@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "qwen-dense-checkpoint-id",
+  "revision": 1,
+  "title": "确认同架构的具体权重和模板版本",
+  "stage": "port",
+  "match": {
+    "model_type": "qwen3_5"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "Qwen3.5-27B 和 Qwen3.8-27B 配置都声明 qwen3_5 及同一个模型类，架构标识无法唯一确定型号。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json",
+    "https://huggingface.co/Qwen/Qwen3.5-27B/blob/main/config.json"
+  ],
+  "trial": "追踪模型和分词器实际加载来源，将本地快照修订、权重清单和对话模板与目标版本逐项对应。补齐模型 ID 后重新匹配，证据不足就只用结构检查。",
+  "verify": "用同一短对话比较实际 token ID、特殊符号和首步分数。切换版本时重建缓存并复核新权重，单凭输出能读不能证明版本正确。",
+  "rollback": "有冲突时停止跨版本结论，恢复原模型、模板和缓存配置。",
+  "retry_if": "模型、分词器、服务别名或模板更新时重查。"
+}

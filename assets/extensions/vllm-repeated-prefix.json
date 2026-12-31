@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "vllm-repeated-prefix",
+  "revision": 1,
+  "title": "共享前缀的收益与冷缓存代价分开计算",
+  "stage": "prefill",
+  "match": {
+    "engine": "vllm",
+    "features": [
+      "shared-prefix"
+    ]
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "vLLM 的自动前缀缓存复用输入阶段的工作。前缀难以复用或解码占主导时，收益可能很小。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/"
+  ],
+  "trial": "确认任务允许前缀缓存及现有隔离策略。选共享前缀和独立前缀两组分别对照，统一冷启动、预热与请求顺序，保持输出策略一致。",
+  "verify": "用实际 token 前缀核对重合程度，记录缓存命中、驱逐、首段、显存和整轮时间。包含相同开头不同结尾、换序和不同隔离域的测试。",
+  "rollback": "命中异常、跨请求污染、容量不足或实际流量无收益时回退并清理实验缓存。",
+  "retry_if": "提示模板、复用比例或缓存分配方式变化后再评估。"
+}

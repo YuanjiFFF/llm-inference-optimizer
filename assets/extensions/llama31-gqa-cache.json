@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "llama31-gqa-cache",
+  "revision": 1,
+  "title": "Llama 3.1 的分组查询注意力与 KV 头布局",
+  "stage": "decode",
+  "match": {
+    "model": "llama-3.1-8b-instruct"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "Llama 3.1 官方模型卡说明该系列采用分组查询注意力。多组查询可共享键值头。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct",
+    "https://arxiv.org/abs/2305.13245"
+  ],
+  "trial": "查明每卡实际 KV 头数与重复存储的位置。若框架将共享头持久展开且有兼容内核，试用原生分组读取。保留并行布局必需的头副本。",
+  "verify": "给相邻查询组不同标记，检查首尾组、跨分片映射、长上下文和换槽后的逐层输出。比较每个活跃 token 的缓存字节数、解码速度和峰值内存。",
+  "rollback": "发现头映射错误、容量下降或解码尾延迟回退时，恢复原布局并重建缓存。",
+  "retry_if": "更换 TP、分组查询后端或缓存页布局时重验。"
+}

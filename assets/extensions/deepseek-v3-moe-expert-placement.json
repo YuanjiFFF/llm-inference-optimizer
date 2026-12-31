@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "deepseek-v3-moe-expert-placement",
+  "revision": 1,
+  "title": "按 DeepSeek-V3 专家负载调整副本分布并复测跨节点通信",
+  "stage": "communication",
+  "match": {
+    "model_type": "deepseek_v3"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "DeepSeek-V3 技术报告第 3.4 节描述了按服务负载复制高负载专家及分发、合并通信。官方 EPLB 根据预估负载生成副本和放置方案，专家组数能被节点数整除时采用分层策略，尽量将同组专家放在同一节点。",
+  "citations": [
+    "https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/main/config.json",
+    "https://arxiv.org/html/2412.19437v1",
+    "https://github.com/deepseek-ai/EPLB"
+  ],
+  "checked": "2026-12-29",
+  "trial": "仅在启用专家并行时，分预填充和解码统计各层每个专家接收的词元数及各卡等待。若少数专家持续拖慢整批，固定卡数和显存预算，按历史负载生成一版静态放置方案。有余量才复制热点专家，每次逻辑路由只发往一个对应副本。",
+  "verify": "用另一批请求回放，逐词元核对逻辑专家编号、门控权重、回传顺序与合并结果。比较各卡最大与平均负载之比、跨节点字节数、未被计算覆盖的分发和合并耗时、峰值显存及整批延迟。",
+  "rollback": "若出现漏发、重复合并、输出异常、显存超预算或端到端收益不足，排空在途请求，各卡同步恢复原权重分布与路由映射。",
+  "retry_if": "请求构成改变导致热点转移，或节点拓扑、并行规模、可用显存变化时，重新采样并生成放置方案。"
+}

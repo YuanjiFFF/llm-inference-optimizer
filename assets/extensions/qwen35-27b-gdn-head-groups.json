@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "qwen35-27b-gdn-head-groups",
+  "revision": 1,
+  "title": "核对 Qwen3.5-27B 两类注意力的头分组",
+  "stage": "port",
+  "match": {
+    "model_type": "qwen3_5",
+    "model": "qwen3.5-27b"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "Qwen3.5-27B 的文本主干有 16 组，每组先接 3 层 Gated DeltaNet，再接 1 层门控全注意力。前者有 16 个查询头和 16 个键头，每对查询头和键头对应连续的 3 个值头。后者有 24 个查询头和 4 个键值头。",
+  "citations": [
+    "https://huggingface.co/Qwen/Qwen3.5-27B/blob/main/config.json",
+    "https://huggingface.co/Qwen/Qwen3.5-27B",
+    "https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_5/modeling_qwen3_5.py"
+  ],
+  "checked": "2026-12-29",
+  "trial": "先核对本地模型修订、层序和头数。上述参数仅用于 Qwen3.5-27B，不能套用到 Qwen3.8。若线性注意力显式复制查询头和键头，可试用分组读取，保持每个值头的门控与递归状态独立，全注意力路径保持原样。",
+  "verify": "给各头输入不同标记，核对分片边界两侧的头编号。固定前缀与后续输入，对照原实现逐头检查分块预填充末态、逐步解码输出和下一层全注意力的键值缓存。通过质量回归后再测临时显存和端到端时延。",
+  "rollback": "若头分组错位、递归状态偏离、答题质量下降或开销未改善，恢复原分组和复制路径。",
+  "retry_if": "分组算子、张量并行切分或内存布局变化时，先重放跨分片的头编号测试。"
+}

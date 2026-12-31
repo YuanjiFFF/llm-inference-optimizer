@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "vision-cache-identity",
+  "title": "识别同名异图错误命中",
+  "revision": 1,
+  "stage": "correctness",
+  "match": {
+    "features": [
+      "image"
+    ]
+  },
+  "requires": [],
+  "evidence": "regression",
+  "source": "本机 CPU 故障注入，四张不同色块图使用同一错误标识，SmolVLM 四条结果中三条偏离重算。该实验模拟键设计缺陷，并非指认某框架故障。",
+  "trial": "在隔离测试里用同一文件名的不同字节和同字节不同权限域发请求。只允许服务端校验内容和权限，关闭不可信 UUID 复用。",
+  "verify": "替换图像时正确答案必须变化。与无缓存版本逐题核对，并确认撤权、租户切换和批次换序后不会读取旧特征。",
+  "rollback": "禁用受影响的缓存，清理隔离测试数据后按权限和内容建立新命名空间。",
+  "retry_if": "键构造规则、内容版本与过期策略经回归后再尝试。",
+  "citations": [
+    "https://docs.vllm.ai/en/latest/features/multimodal_inputs/",
+    "https://huggingface.co/HuggingFaceTB/SmolVLM-256M-Instruct"
+  ],
+  "checked": "2026-12-30"
+}

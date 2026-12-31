@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "sglang-glm-moe-order",
+  "title": "MoE 分块配置要按相同负载顺序配对",
+  "stage": "prefill",
+  "match": {
+    "engine": "sglang",
+    "model": "glm-4.7-flash",
+    "hardware": "h100"
+  },
+  "requires": [],
+  "revision": 1,
+  "evidence": "published",
+  "source": "SGLang #23719 的 Paired A/B results。以 E=65、N=1536 的专用融合 MoE 配置替换默认回退。上行和下行配置一起变动。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/sgl-project/sglang/pull/23719"
+  ],
+  "trial": "从日志确认确实退回通用配置。固定模型和服务参数，围绕实际专家数、分片宽度和 token 分布测试配置。",
+  "verify": "先对话和先摘要各做同序对照，补做逐题精度与路由检查，并看平均值、尾延迟和吞吐。",
+  "rollback": "配置未被选中、错答增加或常用形状变慢时恢复原表。",
+  "retry_if": "专家布局、Triton 版本或实际形状分布变化后重测。",
+  "case": {
+    "kind": "upstream",
+    "location": "SGLang #23719 的 Paired A/B results",
+    "setup": "GLM-4.7-Flash，单 H100，Triton 配置目录 3.5.1。",
+    "load": "随机对话 1000 入、1000 出、1 req/s，摘要 8000 入、1000 出、0.5 req/s。最大并发均为 16。",
+    "change": "以 E=65、N=1536 的专用融合 MoE 配置替换默认回退。上行和下行配置一起变动。",
+    "limits": "吞吐基本持平。原文未做专门精度测试。分别比较同顺序的两组结果，不挑最慢基线和最快候选。",
+    "pairs": [
+      {
+        "metric": "先对话，对话平均 TTFT",
+        "unit": "ms",
+        "before": 55.98,
+        "after": 46.93
+      },
+      {
+        "metric": "先摘要，对话平均 TTFT",
+        "unit": "ms",
+        "before": 47.61,
+        "after": 42.89
+      },
+      {
+        "metric": "先对话，摘要平均 TTFT",
+        "unit": "ms",
+        "before": 165.32,
+        "after": 124.48
+      },
+      {
+        "metric": "先摘要，摘要平均 TTFT",
+        "unit": "ms",
+        "before": 167.57,
+        "after": 127.01
+      }
+    ]
+  }
+}

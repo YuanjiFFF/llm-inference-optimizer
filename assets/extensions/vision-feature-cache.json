@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "vision-feature-cache",
+  "title": "分开实测重复图片与唯一图片的视觉特征缓存",
+  "revision": 1,
+  "stage": "prefill",
+  "match": {
+    "features": [
+      "image"
+    ]
+  },
+  "requires": [],
+  "evidence": "observed",
+  "source": "CPU 合成色块四问，SmolVLM-256M-Instruct，Transformers 4.55.4，单线程 FP32，单个 512 像素图块。每轮从空缓存开始。重复图片 3/4 次命中时稳定缩短全组耗时，4 张不同图片的 4 轮均变慢。样本只验证机制，不外推速度。",
+  "trial": "先确认投影只依赖图像。保持输入和预处理一致，按本地复用率测无缓存、首次建立、命中和淘汰，保持文本 KV 设置不变。",
+  "verify": "同图换问、异图同名、跨权限域、同图不同渲染配置全部重放。核对处理器输出、占位、每条 token、答案和缓存字节，统计尾延迟与差异样本。",
+  "rollback": "任一错配、越权命中或有效吞吐退化即停复用，隔离旧缓存并重算。",
+  "retry_if": "重复率、图块、权重、服务并发或显存余量变化。",
+  "citations": [
+    "https://huggingface.co/HuggingFaceTB/SmolVLM-256M-Instruct",
+    "https://docs.vllm.ai/en/latest/features/multimodal_inputs/"
+  ],
+  "checked": "2026-12-30"
+}

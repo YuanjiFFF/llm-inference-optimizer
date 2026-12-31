@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "id": "sglang-next-allreduce",
+  "title": "通信融合提速后要复查跨批量一致性",
+  "stage": "communication",
+  "match": {
+    "engine": "sglang",
+    "architecture": "Qwen3NextForCausalLM",
+    "hardware": "h100",
+    "tp": 4
+  },
+  "requires": [],
+  "revision": 1,
+  "evidence": "published",
+  "source": "SGLang #22664 的 H100 Evidence 与 #24629 的 Accuracy Tests。将 FlashInfer AllReduce 融合从关闭切到开启。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/sgl-project/sglang/pull/22664",
+    "https://github.com/sgl-project/sglang/pull/24629"
+  ],
+  "trial": "优先检查版本、通信后端及确定性约束。若要求确定性，核对上游修复并保持禁用该融合。否则只在时间线确认归约是瓶颈后做单开关对照。",
+  "verify": "核对生效开关。用同一前缀切换批量和邻居，比较 logprob、实际答案和等待时间。分别报告各题集回退。",
+  "rollback": "一旦违反确定性或质量约束，关闭融合并回放原错题。",
+  "retry_if": "后端改变归约顺序、精度策略或适用架构后复测。",
+  "case": {
+    "kind": "upstream",
+    "location": "SGLang #22664 的 H100 Evidence 与 #24629 的 Accuracy Tests",
+    "setup": "Qwen3-Coder-Next，单机 H100，TP4。",
+    "load": "随机输入和输出参数 2048/256，共 128 条，最大并发 32。",
+    "change": "将 FlashInfer AllReduce 融合从关闭切到开启。",
+    "limits": "精度评测的两项变化方向相反。后续在另一模型 Qwen3-Next-80B-A3B-Instruct 上复现了跨批量 logprob 差异，不能视为原吞吐实验的错题统计。没有给多轮波动。",
+    "pairs": [
+      {
+        "metric": "请求吞吐",
+        "unit": "req/s",
+        "before": 5.49,
+        "after": 9.41
+      },
+      {
+        "metric": "平均 TTFT",
+        "unit": "ms",
+        "before": 456.24,
+        "after": 167.54
+      },
+      {
+        "metric": "平均 TPOT",
+        "unit": "ms",
+        "before": 50.41,
+        "after": 25.49
+      },
+      {
+        "metric": "MMLU，14042 题",
+        "unit": "%",
+        "before": 87.45905,
+        "after": 87.14571
+      },
+      {
+        "metric": "GSM8K，1314 题",
+        "unit": "%",
+        "before": 96.27093,
+        "after": 96.87976
+      }
+    ]
+  }
+}

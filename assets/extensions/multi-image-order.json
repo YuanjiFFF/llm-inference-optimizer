@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "multi-image-order",
+  "title": "多图组批与占位回填",
+  "revision": 1,
+  "stage": "correctness",
+  "match": {
+    "features": [
+      "multi_image"
+    ]
+  },
+  "requires": [],
+  "evidence": "hypothesis",
+  "source": "多图输入和视觉预算可改变处理后的图块结构，批次重排时需要验证图像和占位关系。",
+  "trial": "构造单图、第二图换内容、两图换序及长短交错。按网格工作量组批并记录展开和逆置换。",
+  "verify": "逐请求核对位置、图片顺序、网格、掩码与答案。专测取消、缩批补位及不同租户同图。",
+  "rollback": "恢复原组批和逐请求映射。",
+  "retry_if": "图块预算或调度规则变化。",
+  "citations": [
+    "https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct",
+    "https://docs.vllm.ai/en/latest/features/multimodal_inputs/"
+  ],
+  "checked": "2026-12-30"
+}

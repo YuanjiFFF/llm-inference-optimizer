@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "pdf-page-path",
+  "title": "按页识别扫描件与电子文字",
+  "revision": 1,
+  "stage": "serving",
+  "match": {
+    "features": [
+      "pdf"
+    ]
+  },
+  "requires": [],
+  "evidence": "observed",
+  "source": "6 页中英合成 PDF 含四页文字、一页扫描、一页混合。整页 OCR 与按页分流均核对 12 个字段，分流需要 OCR 的页数从 6 降到 2。单抽文本只覆盖 9 项。",
+  "trial": "冻结语言、页序与渲染精度。用全部 OCR 做对照，仅在经过可见性抽查的纯字页上试原生抽取，扫描或混合页保留原图和版面识别。",
+  "verify": "逐页核验字段、图中编号、单位、页码、表头和隐藏层冲突，复查整份文档答复和端到端耗时。",
+  "rollback": "丢失图中字段、跨页关系或异常文字层时切回可信渲染与复核路径。",
+  "retry_if": "版面复杂度、语言比例、OCR 模型或文件来源改变。",
+  "citations": [
+    "https://github.com/pymupdf/PyMuPDF/blob/main/docs/ocr/index.rst"
+  ],
+  "checked": "2026-12-30"
+}

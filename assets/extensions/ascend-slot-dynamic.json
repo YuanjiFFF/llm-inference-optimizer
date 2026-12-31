@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "id": "ascend-slot-dynamic",
+  "title": "缩批时重复编译会拖慢回答尾段",
+  "stage": "decode",
+  "match": {
+    "engine": "vllm-ascend",
+    "hardware": "910c",
+    "model": "glm-5.3-flash-w8a8",
+    "tp": 16,
+    "concurrency": [
+      4,
+      32
+    ]
+  },
+  "requires": [
+    "quantization",
+    "speculative"
+  ],
+  "revision": 1,
+  "evidence": "published",
+  "source": "vLLM Ascend #16829 的 Before/after performance。将融合槽位映射的 NUM_REQS 从编译常量改为不触发特化的运行时参数。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/vllm-project/vllm-ascend/pull/16829"
+  ],
+  "trial": "对齐每步活跃请求数、首次编译和长停顿。仅当热点来自请求数特化时，单独对比动态参数版。",
+  "verify": "用 32 到 2 的缩批序列核对变体数、空槽、环形缓存地址和 CPU 参考结果。冷启动与热运行分开，保留小并发和长输入。",
+  "rollback": "出现映射错误或目标负载退化时切回原编译路径。",
+  "retry_if": "编译器、图捕获范围、缩批形态或预热策略变化时重测。",
+  "case": {
+    "kind": "upstream",
+    "location": "vLLM Ascend #16829 的 Before/after performance",
+    "setup": "GLM-5.3-Flash-W8A8，16 张昇腾 910C，TP16、EP、MTP3，vLLM ced6857。",
+    "load": "2K 入、2K 出，关前缀缓存与 KV 卸载。并发为 4 和 32。",
+    "change": "将融合槽位映射的 NUM_REQS 从编译常量改为不触发特化的运行时参数。",
+    "limits": "每档只有一次集成测试。4 并发首请求仍有编译时间。32 并发改善来自减少缩批引起的停顿，不能推断稳态内核翻倍。没有逐题质量数据。",
+    "pairs": [
+      {
+        "metric": "32 并发输出吞吐",
+        "unit": "tok/s",
+        "before": 287.43,
+        "after": 558.89
+      },
+      {
+        "metric": "32 并发 P99 ITL",
+        "unit": "ms",
+        "before": 3783.88,
+        "after": 119.76
+      },
+      {
+        "metric": "32 并发平均 TPOT",
+        "unit": "ms",
+        "before": 75.88,
+        "after": 45.62
+      },
+      {
+        "metric": "4 并发输出吞吐",
+        "unit": "tok/s",
+        "before": 186.39,
+        "after": 182.19
+      },
+      {
+        "metric": "4 并发平均 TTFT",
+        "unit": "s",
+        "before": 1.75,
+        "after": 4.952
+      },
+      {
+        "metric": "4 并发平均 TPOT",
+        "unit": "ms",
+        "before": 17.68,
+        "after": 17.73
+      }
+    ]
+  }
+}

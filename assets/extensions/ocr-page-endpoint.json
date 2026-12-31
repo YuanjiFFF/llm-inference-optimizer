@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "ocr-page-endpoint",
+  "title": "把版面、区域识别与整页耗时分开",
+  "revision": 1,
+  "stage": "serving",
+  "match": {
+    "features": [
+      "ocr"
+    ]
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "昇腾 910B3 上 PaddleOCR-VL-1.8 对 1635 张页图做计时，区分区域请求、生成 token、整页吞吐和端到端尾延迟。",
+  "trial": "同一批页对照直连和服务化，锁定资源预算与生成设置，保留版面区块到原页的映射。",
+  "verify": "同时看完整页每秒、整份文档延迟、表格结构、公式、阅读顺序及漏页。",
+  "rollback": "任何区域丢失、版面次序错误或尾部退化时回退服务队列或并行化改动。",
+  "retry_if": "区域密度、模型版本、内存容量或负载变化。",
+  "citations": [
+    "https://gitcode.com/Ascend-SACT/PP-DocLayoutV4_PaddleOCR-VL-1.8"
+  ],
+  "checked": "2026-12-30"
+}

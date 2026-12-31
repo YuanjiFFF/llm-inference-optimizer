@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "vllm-prefill-budget",
+  "revision": 1,
+  "title": "平衡分块预填充和流式解码的调度预算",
+  "stage": "prefill",
+  "match": {
+    "engine": "vllm"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "vLLM V1 文档说明分块预填充路径优先调度解码。调小单步 token 预算可能缩短生成间隔，调大可能让长输入更早完成首步。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://docs.vllm.ai/en/stable/configuration/optimization/"
+  ],
+  "trial": "核实当前版本启用了分块预填充。固定最大并行序列数，在当前可行预算两侧分别试一个 max_num_batched_tokens 值，保持输入、输出和图配置相同。",
+  "verify": "分别考察短请求、长请求和混合负载。用服务日志核对实际批次、重算与抢占次数，同时检查首段、逐 token 间隔和端到端 P95。",
+  "rollback": "出现持续抢占、内存压力、质量或目标延迟回退时恢复原预算。",
+  "retry_if": "输入长度、缓存容量、后端或调度策略变化时重新测。"
+}

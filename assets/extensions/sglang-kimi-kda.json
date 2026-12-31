@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "sglang-kimi-kda",
+  "title": "KDA 预填充要同时看门控范围和临时存储",
+  "stage": "prefill",
+  "match": {
+    "engine": "sglang",
+    "hardware": "b200",
+    "model": "kimi-linear-48b-a3b-instruct",
+    "precision": "bf16"
+  },
+  "requires": [],
+  "revision": 1,
+  "evidence": "published",
+  "source": "SGLang #27488 的 Benchmark、Accuracy 和 Test plan。Triton 对比修正后的 CuTeDSL 路径，含工作区复用、减少主机同步和数值修复。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/sgl-project/sglang/pull/27488"
+  ],
+  "trial": "先重放真实门控值的高分位与极值，在逐步参考上查溢出。分离主机同步、申请与清零开销后再试复用临时工作区。",
+  "verify": "检查非有限数、递归末态、变长请求换序与多流隔离。先测函数，再测端到端，分别记录冷启动与稳态。",
+  "rollback": "任何溢出、跨流覆盖、缓存错位或服务回退时恢复参考路径。",
+  "retry_if": "工作区隔离、门控实现或长度分布改变时重新评估。",
+  "case": {
+    "kind": "upstream",
+    "location": "SGLang #27488 的 Benchmark、Accuracy 和 Test plan",
+    "setup": "Kimi-Linear-48B-A3B-Instruct，B200，BF16，单序列 32 头，K 和 V 维度为 128。",
+    "load": "以接近真实权重的门值测三种序列长度，计整个 KDA 预填充函数稳态耗时。",
+    "change": "Triton 对比修正后的 CuTeDSL 路径，含工作区复用、减少主机同步和数值修复。",
+    "limits": "函数级计时不能外推服务收益。另有 TP2、200 题的 GSM8K 检查，计时表没有逐轮原始记录。",
+    "pairs": [
+      {
+        "metric": "2048 输入，KDA 函数",
+        "unit": "ms",
+        "before": 0.525,
+        "after": 0.346
+      },
+      {
+        "metric": "4096 输入，KDA 函数",
+        "unit": "ms",
+        "before": 0.768,
+        "after": 0.628
+      },
+      {
+        "metric": "8192 输入，KDA 函数",
+        "unit": "ms",
+        "before": 1.277,
+        "after": 1.182
+      }
+    ]
+  }
+}

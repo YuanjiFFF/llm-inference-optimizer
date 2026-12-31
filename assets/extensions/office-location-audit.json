@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "office-location-audit",
+  "title": "核验 Office 原生提取字段的位置与可见性",
+  "revision": 1,
+  "stage": "correctness",
+  "match": {
+    "features": [
+      "office"
+    ]
+  },
+  "requires": [],
+  "evidence": "hypothesis",
+  "source": "本地合成 DOCX、XLSX、PPTX 结构检查可找到位置线索与遗漏风险，真实业务的加速和质量仍待验证。",
+  "trial": "拿原生提取与可信渲染页对照，按工作表坐标、合并单元格和幻灯片页码索引。重点标注公式、非正文图层和隐藏行。",
+  "verify": "原生正文与渲染冲突时按原始可见证据核验。比较引用位置、数值、单位及图表阅读完整性。",
+  "rollback": "无法证明关键字段可见、正确且归属无误时撤销纯文本路径。",
+  "retry_if": "文档模板或可信的专用组件可用时重新验证。"
+}

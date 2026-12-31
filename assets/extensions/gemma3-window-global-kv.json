@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "gemma3-window-global-kv",
+  "revision": 1,
+  "title": "分开管理 Gemma 3 滑窗层和全局层的键值缓存",
+  "stage": "decode",
+  "match": {
+    "model_type": "gemma3"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "Gemma 3 技术报告描述了每 5 层局部滑窗注意力后接 1 层全局注意力的排列。Transformers 的滑窗缓存会淘汰旧位置，全注意力缓存保留完整前缀。",
+  "citations": [
+    "https://arxiv.org/html/2503.19786v1",
+    "https://github.com/huggingface/transformers/blob/main/src/transformers/models/gemma3/configuration_gemma3.py",
+    "https://huggingface.co/docs/transformers/en/kv_cache"
+  ],
+  "checked": "2026-12-29",
+  "trial": "先从实际文本配置和运行时掩码核对层类型及窗口长度。若局部层仍缓存全部历史，先对纯文本因果解码试用环形缓存，仅覆盖后续查询都不再读取的位置。保留逻辑位置编号和全局层的完整有效前缀。",
+  "verify": "用比窗口短一个词元、刚好填满窗口、超出一个词元及跨越两次回绕的前缀重放。固定后续输入，逐层对照原路径的可见位置、有效键值和输出分数。检查远距离信息提取题，再比较峰值显存与解码尾延迟。",
+  "rollback": "若局部层提前淘汰、全局历史被截断、质量回退或节省的显存不足以抵消延迟代价，停用环形缓存，用原路径重算前缀。",
+  "retry_if": "窗口配置、掩码实现或缓存页回收逻辑变化时，重放首次回绕和多次回绕样例。"
+}

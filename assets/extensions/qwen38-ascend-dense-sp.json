@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "qwen38-ascend-dense-sp",
+  "revision": 1,
+  "title": "评估 Qwen3.8-27B 预填充的序列并行",
+  "stage": "communication",
+  "match": {
+    "model": "qwen3.8-27b",
+    "engine": "vllm",
+    "features": [
+      "vllm-ascend"
+    ]
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "vLLM Ascend 0.30.0 记录了稠密模型序列并行。它可减少层间激活和局部逐元素运算，通信总量未必减少，小批解码可能反而变慢。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://docs.vllm.ai/projects/ascend/en/v0.30.0/user_guide/feature_guide/sequence_parallelism.html"
+  ],
+  "trial": "仅在已核实支持的多卡版本上，检查流水线并行度为 1、无 LoRA 干扰及实际后端。先保持融合设置不变，单独对照稠密序列并行路径。",
+  "verify": "核对残差、归一化、全注意力和 GDN 入口的逻辑 token 顺序。分开测长输入预填充、短输入解码及混合服务下的同步等待、内存和尾延迟。",
+  "rollback": "若布局不受支持、图档位变化混淆归因或短请求回退，恢复原通信布局。",
+  "retry_if": "实际版本支持变化、长输入占比增加或新的融合内核可用时重新验证。"
+}

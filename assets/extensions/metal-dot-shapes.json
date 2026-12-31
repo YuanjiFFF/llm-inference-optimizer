@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "metal-dot-shapes",
+  "title": "同一线程划分可能对不同模型产生相反效果",
+  "stage": "decode",
+  "match": {
+    "engine": "llama.cpp",
+    "hardware": "m2-ultra",
+    "precision": "fp16"
+  },
+  "requires": [],
+  "revision": 1,
+  "evidence": "published",
+  "source": "llama.cpp #7522，ggerganov 在 2024-05-25 的多模型对照。比较当时的 master 与 PR 7522 对 Metal 点积内核的线程负载重排。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/ggml-org/llama.cpp/pull/7522"
+  ],
+  "trial": "记录实际分派到的点积内核与张量形状。固定单个模型，先扫高频头维度和边界，再做多模型验证。",
+  "verify": "分别复核数值、单独解码和相同输入长度下的联测。为局部特化计算分派成本。",
+  "rollback": "未验证的形状走原内核，有回退时取消全局替换。",
+  "retry_if": "线程组大小、访存布局或硬件变化时重扫。",
+  "case": {
+    "kind": "upstream",
+    "location": "llama.cpp #7522，ggerganov 在 2024-05-25 的多模型对照",
+    "setup": "M2 Ultra，Metal，F16，Gemma 数据类型为工具推断。",
+    "load": "llama-bench，4 线程，-p 0 -n 0 -pg 2048,128。每个数字为预填充与生成合测吞吐。",
+    "change": "比较当时的 master 与 PR 7522 对 Metal 点积内核的线程负载重排。",
+    "limits": "未固定分支哈希，缺少波动和质量数据。三模型的 head_dim 和其他条件都不同，不能单凭这个表确定拐点。小幅正值不足以证明收益。",
+    "pairs": [
+      {
+        "metric": "Mistral 7B v0.2，头维度 128",
+        "unit": "tok/s",
+        "before": 417.75,
+        "after": 432.48
+      },
+      {
+        "metric": "Gemma 2B，头维度 256",
+        "unit": "tok/s",
+        "before": 1152.24,
+        "after": 888.42
+      },
+      {
+        "metric": "Phi-3 Mini 128K，头维度 96",
+        "unit": "tok/s",
+        "before": 613.04,
+        "after": 613.62
+      }
+    ]
+  }
+}

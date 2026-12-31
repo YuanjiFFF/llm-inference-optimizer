@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "id": "llama-numa-locality",
+  "title": "双路 CPU 需要核实线程和内存放置",
+  "stage": "decode",
+  "match": {
+    "engine": "llama.cpp",
+    "hardware": "dual-xeon-8580",
+    "precision": "q4_k_m"
+  },
+  "requires": [
+    "quantization"
+  ],
+  "revision": 1,
+  "evidence": "published",
+  "source": "llama.cpp 讨论 #19037，Dual Xeon 8580 Server 的输出表。两种设置都加进程级 0–3 节点交错分配和绑定，分别搭配引擎的 numactl 或 distribute。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/ggml-org/llama.cpp/discussions/19037"
+  ],
+  "trial": "只读确认当前节点拓扑与进程配额。测试默认、仅绑定、仅交错与组合，不照搬节点号。",
+  "verify": "固定线程数、权重、页面热度，交替起进程，对照节点访问、带宽、输出和完整请求时延。",
+  "rollback": "恢复原启动参数，不改主机全局策略。",
+  "retry_if": "内存通道、节点布局或容器配额变化时复测。",
+  "case": {
+    "kind": "community",
+    "location": "llama.cpp 讨论 #19037，Dual Xeon 8580 Server 的输出表",
+    "setup": "DeepSeek-V3-0324 Q4_K_M，双路 Xeon 8580，仅 CPU。",
+    "load": "llama-bench，-ngl 0 -p 0 -n 128 -t 120。两行共用同机默认设置为基线。",
+    "change": "两种设置都加进程级 0–3 节点交错分配和绑定，分别搭配引擎的 numactl 或 distribute。",
+    "limits": "以命令输出为准，原帖小标题有歧义。基线波动 ±0.82，另两行分别 ±0.11 和 ±0.07。未记录精确构建与质量。不能据此判定两策略的优劣。",
+    "pairs": [
+      {
+        "metric": "tg128，默认到 numactl 组合",
+        "unit": "tok/s",
+        "before": 4.03,
+        "after": 7.24
+      },
+      {
+        "metric": "tg128，默认到 distribute 组合",
+        "unit": "tok/s",
+        "before": 4.03,
+        "after": 7.32
+      }
+    ]
+  }
+}

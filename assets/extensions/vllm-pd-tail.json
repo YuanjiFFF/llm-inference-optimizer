@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "id": "vllm-pd-tail",
+  "title": "预填充和解码分离可改善停顿，也会引入首段成本",
+  "stage": "serving",
+  "match": {
+    "engine": "vllm",
+    "hardware": "l40s",
+    "model": "qwen2.5-7b-instruct"
+  },
+  "requires": [],
+  "revision": 1,
+  "evidence": "published",
+  "source": "vLLM 博客图 2 及 Where to Start。同两张卡上，从单服务 DP2 改为一张预填充、一张解码，配合示例代理与 NIXL。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://vllm.ai/blog/2026-09-29-disaggregated-serving-guide"
+  ],
+  "trial": "先测长输入 KV 传输和拓扑，固定设备总量与前缀复用，按相同到达计划逐档比较同部署和分离部署。",
+  "verify": "在每一档同时记录首段、逐 token 间隔、KV 传输时间、有效回答数和失败。内置流式片段间隔不能替代服务端 ITL。",
+  "rollback": "若传输与调度成本超过实际收益或违反已有延迟约束，保留合并部署。",
+  "retry_if": "互联、传输实现、流量或长输入比例变化时重测。",
+  "case": {
+    "kind": "upstream",
+    "location": "vLLM 博客图 2 及 Where to Start",
+    "setup": "Qwen2.5-7B-Instruct，双 L40S 48GB，单机 PCIe，无 NVLink 和卡间 P2P。",
+    "load": "关闭前缀缓存，随机输入约 8192，固定输出 256。每档 100 条，泊松到达。",
+    "change": "同两张卡上，从单服务 DP2 改为一张预填充、一张解码，配合示例代理与 NIXL。",
+    "limits": "两行到达率不同，不拼成同一负载。原实验未锁定确切构建，DP2 也未覆盖独立双副本基线。P99 ITL 不是首段延迟。",
+    "pairs": [
+      {
+        "metric": "0.4 req/s，P99 ITL",
+        "unit": "ms",
+        "before": 169,
+        "after": 29
+      },
+      {
+        "metric": "0.2 req/s，TTFT 中位数",
+        "unit": "s",
+        "before": 0.7,
+        "after": 2.2
+      }
+    ]
+  }
+}

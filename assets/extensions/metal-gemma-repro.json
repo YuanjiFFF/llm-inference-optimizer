@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "id": "metal-gemma-repro",
+  "title": "用独立二分和反向复测定位图重排退化",
+  "stage": "decode",
+  "match": {
+    "engine": "llama.cpp",
+    "hardware": "m3-ultra",
+    "precision": "q4_0",
+    "concurrency": [
+      1
+    ]
+  },
+  "requires": [
+    "quantization"
+  ],
+  "revision": 1,
+  "evidence": "published",
+  "source": "llama.cpp #29134 原帖与 adamprime 的 M3 Ultra / Gemma 26B QAT corroboration。以 a2878d3 为基线，只允许单个融合模式一起打包。按原版、补丁、父版、父版、补丁、原版顺序运行。",
+  "checked": "2026-12-29",
+  "citations": [
+    "https://github.com/ggml-org/llama.cpp/issues/29134"
+  ],
+  "trial": "从已知正常与异常版本二分，冻结工具链并清理构建目录，在异常版本只替换打包策略，父版作为恢复参照。",
+  "verify": "回放原始 token 数组，检查每轮生成序列与实际缓存复用，再扩展不同模型、长前缀和冷启动。",
+  "rollback": "数值变动未解释、仅缓存变化或其他模型退化时恢复原图策略。",
+  "retry_if": "上游图优化、编译器或目标模型发生变化后复查。",
+  "case": {
+    "kind": "community",
+    "location": "llama.cpp #29134 原帖与 adamprime 的 M3 Ultra / Gemma 26B QAT corroboration",
+    "setup": "独立复测者使用 M3 Ultra 96 GB、Gemma 4 26B A4B QAT Q4_0、Metal 全卸载 31 层、FA 开启。",
+    "load": "llama-server，1 槽、上下文 8192、批量与微批 1024、20 线程。每进程预热 1 次，测 5 次，每版 10 次热请求，输入 29 复用 24，输出 184。",
+    "change": "以 a2878d3 为基线，只允许单个融合模式一起打包。按原版、补丁、父版、父版、补丁、原版顺序运行。",
+    "limits": "逐 token 输出一致，父版为 102.67 tok/s。原报告在 M2 Ultra 上用另一份 Q4_K_M 权重测得 79.04 到 85.02 tok/s。两机各自方向相同，不能合并。只证明该方法有独立复测。",
+    "pairs": [
+      {
+        "metric": "M3 热请求，服务端生成吞吐",
+        "unit": "tok/s",
+        "before": 94,
+        "after": 102.53
+      }
+    ]
+  }
+}

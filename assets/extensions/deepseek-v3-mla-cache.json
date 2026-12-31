@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "deepseek-v3-mla-cache",
+  "revision": 1,
+  "title": "切换 DeepSeek-V3 的 MLA 解码后端时核对缓存布局与旋转位置",
+  "stage": "decode",
+  "match": {
+    "model_type": "deepseek_v3"
+  },
+  "requires": [],
+  "evidence": "published",
+  "source": "DeepSeek-V3 参考实现的 naive 分支按头缓存完整键值，absorb 分支缓存归一化的压缩 KV 和旋转后的键位置分量。两者均按起始位置选取旋转频率并写缓存。vLLM 0.33.0 文档说明手动指定不兼容的后端会报错。",
+  "citations": [
+    "https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/main/config.json",
+    "https://github.com/deepseek-ai/DeepSeek-V3/blob/main/inference/model.py",
+    "https://docs.vllm.ai/en/v0.33.0/design/attention_backends/"
+  ],
+  "checked": "2026-12-29",
+  "trial": "按本地版本核对设备、头维度、缓存精度与块大小，记录预填充和解码实际选用的后端。固定预填充路径和输入，只换兼容的 MLA 解码后端。各组独立建缓存，以块长减一、等于块长和块长加一的前缀分别续写多步。",
+  "verify": "按请求逻辑位置核对 RoPE 索引和缓存写入范围。布局不同时先将压缩 KV 上投影并拼回键的位置分量，再对齐有效键值、注意力输出和逐步词表分数。通过后比较缓存占用及长短上下文的每词元解码耗时。",
+  "rollback": "若后端不兼容、缓存位置错位、输出偏差超出项目容差或目标指标未改善，恢复原后端并重建缓存。",
+  "retry_if": "后端新增所需布局支持，或位置偏移和块映射修复后，先重放首次分叉的前缀再计时。"
+}

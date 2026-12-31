@@ -1,0 +1,305 @@
+[
+  {
+    "id": "ascend-910b3-doc",
+    "vendor": "华为昇腾",
+    "device": "Ascend 910B3",
+    "aliases": [
+      "910b3",
+      "Atlas 800T A2 910B3"
+    ],
+    "modality": "ocr",
+    "evidence": "report",
+    "workload": "PP-DocLayoutV4 与 PaddleOCR-VL-1.8。单张 64 GB 910B3，vLLM 0.34.0、vllm-ascend 0.34.0rc1。OmniDocBench v1.6 页图，48 并发，预热 16 页，计时 1635 页。",
+    "result": "按直连、HTTP 顺序为 1.755、1.822 页/秒，整页 P95 为 72.88、68.96 秒。全 1651 页 Overall 为 96.96、96.97。",
+    "limits": "同卡资源分配与部署形态需一起核对。两路每页生成量略不同，微小分差不作质量改善。未锁定全部算子精度，数据来自页图。",
+    "trial": "分别测版面、区域排队、识别和页面重组。按表格、公式、正文分层核验 TEDS、CDM、阅读顺序及尾延迟。",
+    "urls": [
+      "https://gitcode.com/Ascend-SACT/PP-DocLayoutV4_PaddleOCR-VL-1.8"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "ascend-a3-qwen-vl",
+    "vendor": "华为昇腾",
+    "device": "Atlas 800 A3",
+    "aliases": [
+      "a3",
+      "ascend-a3"
+    ],
+    "modality": "vl",
+    "evidence": "support",
+    "workload": "vLLM Ascend v0.34.0rc 的 Qwen3-VL-30B-A3B-Instruct BF16 单机图像服务示例，A3 节点规格 16 × 64 GB。",
+    "result": "提供服务启动与图像请求验证步骤。",
+    "limits": "这里只登记接入路径，节点容量不等于本次使用卡数，未录入速度。",
+    "trial": "锁定实际 TP 和模型修订。先用图像替换反例确认请求使用图像，再测多图顺序、排队和视觉编码。",
+    "urls": [
+      "https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/Qwen3-VL-30B-A3B-Instruct.html"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "br104-resnet50",
+    "vendor": "壁仞",
+    "device": "BR104",
+    "aliases": [
+      "Biren BR104",
+      "BR-104"
+    ],
+    "modality": "vision",
+    "evidence": "secondary",
+    "workload": "8 张 BR104 PCIe 300W，MLPerf Inference v2.1 数据中心 Closed Available，ResNet-50 离线图像分类，提交编号 2.1-0010。",
+    "result": "高通汇总图第 3 页列出整机 424099 次推理/秒。",
+    "limits": "该图未给出精度、框架版本和批大小。仅作历史图像分类记录，不代表图文问答、OCR 或生成速度，也不能外推到 BR106、BR166。",
+    "trial": "先核对同版提交的测试规则与准确率。对实际图文服务另测图片解码、视觉编码、投影、首字和全程耗时，使用相同图文样本核对回答。",
+    "urls": [
+      "https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/MLPerf-v2.1.pdf#page=3",
+      "https://github.com/mlcommons/inference_results_v2.1"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "bi100-vqa",
+    "vendor": "天数智芯",
+    "device": "天垓100",
+    "aliases": [
+      "bi100",
+      "TG100"
+    ],
+    "modality": "vl",
+    "evidence": "report",
+    "workload": "EngineX 视觉问答，10 个图片相关问题。依次为 Gemma 3-4B-IT、MiniCPM-Llama3-V 2.5、MiniCPM-V 2.6。",
+    "result": "原表列运行时间 30.9210、112.0708、80.7702 秒。",
+    "limits": "未说明合计或均值、实际卡数、精度、并发、图像像素、输出长度和答对率。不同报告的参考机器数据也不一致。禁止除以 10 或用于跨卡排名。",
+    "trial": "用固定图像字节和问题逐请求记时。另测文字对照、换图同问、图片顺序和小字错误，按视觉 token 与像素分桶。",
+    "urls": [
+      "https://dev.modelhub.org.cn/EngineX-Iluvatar/enginex-bi_series-vl"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "bi-v150-context",
+    "vendor": "天数智芯",
+    "device": "BI-V150",
+    "aliases": [
+      "biv150",
+      "iluvatar-bi-v150"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "FlagOS 历史 llama-server 实测。CoreX 4.5.0、llama.cpp b13186、Qwen3-4B FP16，禁用提示缓存，生成 1024，单并发，输入从 1k 到 32k。",
+    "result": "总输出吞吐 47.77 到 19.42 token/s，首 token 时间 P50 从 180.8 到 12176.2 ms。",
+    "limits": "该文区分历史真机数据与当前集成模拟。两种不同负载，不能认作同工况版本退化。",
+    "trial": "按上下文长度分别计时首次填充、单请求解码和批处理。确认实际设备轨迹与编译覆盖。",
+    "urls": [
+      "https://github.com/flagos-ai/ggml-fl"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "mlu370-vqa",
+    "vendor": "寒武纪",
+    "device": "MLU370-X8",
+    "aliases": [
+      "mlu370x8"
+    ],
+    "modality": "vl",
+    "evidence": "report",
+    "workload": "EngineX 视觉问答，10 个图片相关问题。依次为 Gemma 3-4B-IT、MiniCPM-Llama3-V 2.5、MiniCPM-V 2.6。",
+    "result": "原表列运行时间 8.8261、14.7240、9.5498 秒。",
+    "limits": "未说明合计或均值、实际卡数、精度、并发、图像像素、输出长度和答对率。不同报告的参考机器数据也不一致。禁止除以 10 或用于跨卡排名。",
+    "trial": "用固定图像字节和问题逐请求记时。另测文字对照、换图同问、图片顺序和小字错误，按视觉 token 与像素分桶。",
+    "urls": [
+      "https://dev.modelhub.org.cn/EngineX-Cambricon/enginex-mlu370-vl"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "ppu810e-tp",
+    "vendor": "平头哥",
+    "device": "PPU-ZW810E",
+    "aliases": [
+      "ZW810E",
+      "PPU810E",
+      "810e"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "GPUWorks 发布，Qwen4-35B-A3B BF16，SGLang FA3，随机 2048 入、512 出，忽略 EOS，并发 16。",
+    "result": "单卡、两卡 TP2 的输出吞吐分别为 602、870 token/s，TPOT 中位数 21.8、15.2 ms。",
+    "limits": "增加了一张卡。图像问答自检未给出图像性能，不能拿本行做图文测算。",
+    "trial": "同时报告每卡吞吐和整体吞吐，分开测主机嵌入查表、专家通信与生成。",
+    "urls": [
+      "https://www.zstack.io/brand-news/news/product-news/7094.html"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "s4000-ngram",
+    "vendor": "摩尔线程",
+    "device": "MTT S4000",
+    "aliases": [
+      "S4000",
+      "MTTS4000"
+    ],
+    "modality": "text",
+    "evidence": "raw",
+    "workload": "单卡 Qwen3-8B BF16 TP1，vLLM-MUSA，前缀缓存开启，贪婪生成上限 256。代码改写和结构化 JSON 各 1 条，输入分别为 215、170 token。混批 4 条，共输入 772、输出 1024 token。",
+    "result": "社区原始记录按基线、N-gram k=3、k=5 排列。代码改写 27.89、47.43、48.32，JSON 28.10、35.31、34.01，混批 88.35、115.92、121.13，单位均为输出 token/s。改用 Qwen3-1.7B 草稿模型 k=3 时，混批降至 87.80 token/s。",
+    "limits": "仅核对两条单请求生成文本，k=3 均一致，k=5 至少一条不一致。混批复用了提示，未验证全部输出。计时为引擎 generate 调用。项目文档列 vLLM 0.29.1.dev0.musa 和 MUSA 5.2.0，结果文件未锁版本。",
+    "trial": "仅在允许推测解码时试验。分开测重复提示与独立提示、冷缓存与热缓存。记录草稿接受率、验证耗时和每条输出，贪婪结果有差异时追查首个分歧，暂缓采用该配置。",
+    "urls": [
+      "https://github.com/lx6800/s4000-infra/blob/main/results/phase8g_qwen3_8b_spec_decode.json",
+      "https://github.com/lx6800/s4000-infra/blob/main/benchmarks/phase8g_qwen3_8b_spec_decode.py",
+      "https://github.com/lx6800/s4000-infra/blob/main/docs/TROUBLESHOOTING.md"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "s5000-prefill",
+    "vendor": "摩尔线程",
+    "device": "MTT S5000",
+    "aliases": [
+      "S5000",
+      "MTTS5000"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "硅基流动自研引擎运行 Kimi K2.6，FP8，128K 上下文，16 并发。4 台 MTT S5000 节点处理 Prefill，2 台其他 GPU 节点处理 Decode，Mooncake RDMA 传输 KV。",
+    "result": "联合方案发布方报告该负载下 S5000 单卡 Prefill 平均吞吐为 2047 token/s。",
+    "limits": "数值仅对应输入处理，不能当作端到端输出吞吐。公开摘要未列每台卡数、另一侧 GPU 型号、引擎版本和逐请求记录。对照集群节点数不同，FP8 结果不可用于 BF16 同精度对比。",
+    "trial": "在用户允许的精度下保持总卡数和输入一致，对照合并部署与分离部署。分别计时排队、Prefill、KV 传输及 Decode，复核跨设备缓存正确性及端到端首字延迟。",
+    "urls": [
+      "https://www.siliconflow.cn/news/vztpt9m5ijsupt2k2quotssg"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "p800-tp",
+    "vendor": "昆仑芯",
+    "device": "P800",
+    "aliases": [
+      "XPU-P800",
+      "Kunlun-P800"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "Spader.AI 的 Qwen3-32B，vLLM-Kunlun，随机 128 请求，并发上限 48，目标 1024 入、1024 出。",
+    "result": "TP2、TP8 分别为 823.29、1184.52 输出 token/s，实际总输出 118159、116917 token。",
+    "limits": "卡数和实际生成量不同，精度需重新核实。文中其他 VL 模型的随机文本负载不能当作图片测试。",
+    "trial": "比较同一批请求的实生成长度、延迟和每卡吞吐，再用固定输出验证 TP 扩展效率。",
+    "urls": [
+      "https://spader-ai.com/blog/2026-01-06-xpu-qwen3-deployment/"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "p800-ocr",
+    "vendor": "昆仑芯",
+    "device": "P800",
+    "aliases": [
+      "XPU-P800",
+      "Kunlun-P800"
+    ],
+    "modality": "ocr",
+    "evidence": "support",
+    "workload": "PaddleOCR-VL 昆仑芯 XPU 指南，P800 与 FastDeploy。",
+    "result": "原文说明在 P800 上验证了精度与速度，并提供接入示例。",
+    "limits": "此处没有可复算的性能数字。不得外推到其他 XPU。",
+    "trial": "分别计时 VLM 区域调用和整页管线，回查旋转、版面检测、表格合并和还原。",
+    "urls": [
+      "https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/PaddleOCR-VL-Kunlunxin-XPU.md"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "mars01-concurrency",
+    "vendor": "沐曦",
+    "device": "Mars 01",
+    "aliases": [
+      "mars01"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "酷服务报告。环境表标称单卡 Mars 01，Qwen3.5-9B BF16，vLLM 0.21.0。固定中文短问，温度 0，流式生成上限 128。",
+    "result": "并发 32 到 256，输出吞吐 1240.9 到 2666.3 token/s，TTFT P99 从 0.273 升至 1.709 秒。",
+    "limits": "页面标题提及 C500，按环境表保留 Mars 01，须核实实机型号。按流式片段计时，简单短问不能代表真实混合负载。",
+    "trial": "分开测唯一与重复请求、短问和长文。逐档看排队及尾延迟是否抵消总吞吐增长。",
+    "urls": [
+      "https://www.kufuwu.com/report/1947.html"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "metax-ocr",
+    "vendor": "沐曦",
+    "device": "MetaX GPU",
+    "aliases": [
+      "metax-gpu",
+      "maca"
+    ],
+    "modality": "ocr",
+    "evidence": "support",
+    "workload": "PaddleOCR-VL v3.8.0 沐曦 GPU 指南，metax_gpu 与 FastDeploy。",
+    "result": "提供本地和服务化入口，FastDeploy 可承接 VLM 识别。",
+    "limits": "平台接入指南没有提供这里可复核的整页性能或具体型号归因。",
+    "trial": "分别验证图像预处理、版面、VLM 后端及最终页面重建，不能只测后端。",
+    "urls": [
+      "https://www.paddleocr.ai/v3.8.0/version3.x/pipeline_usage/PaddleOCR-VL-MetaX-GPU.html"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "bw100-sglang-vllm",
+    "vendor": "海光",
+    "device": "BW100",
+    "aliases": [
+      "DCU-BW100"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "光合开发者社区。双卡 TP2、Qwen3.8-27B BF16、随机 4096 入和固定 1024 出，并发 32，每轮 64 条，预热 2 轮、正式 3 轮。",
+    "result": "SGLang 0.5.12 与 vLLM 0.21.0 的输出吞吐依次为 433.847、356.172 token/s。原报告 4K 下的双延迟标准只在并发 1 通过。",
+    "limits": "版本、调度和后端是成套设置。不要以某轮的吞吐代替服务容量，或套用到其他卡型。",
+    "trial": "锁定镜像、输入 ID 和采样策略，报告 TTFT、TPOT 的 P95、超时与满足延迟要求的有效吞吐。",
+    "urls": [
+      "https://forum.sourcefind.cn/thread/d006a0e2-b624-11f1-93f4-0242ac150003"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "z100-graph",
+    "vendor": "海光",
+    "device": "Z100",
+    "aliases": [
+      "DCU-Z100"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "单卡 Qwen3.5-4B BF16，vLLM 0.18.1 定制构建，单序列输出 128。个人记录比较 eager 与图加编译。",
+    "result": "4096 输入时原表 6.9 到 9.8 token/s，16384 输入时 2.3 到 2.2 token/s。",
+    "limits": "显存预算和其他开关同时变化。作者的 1024 档时长与速率不一致，未采用。长输入的小差异缺少重复性证据。",
+    "trial": "锁住显存余量和融合策略，按图覆盖边界分组，区分编译耗时、回退与稳态收益。",
+    "urls": [
+      "https://blog.muwinds.com/archives/380/"
+    ],
+    "checked": "2026-12-30"
+  },
+  {
+    "id": "s60-serving",
+    "vendor": "燧原",
+    "device": "S60",
+    "aliases": [
+      "Enflame-S60"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "单卡 DeepSeek-R1-Distill-Qwen-7B BF16，vLLM bench serve，随机 512 入、240 出，忽略 EOS，16 个请求，最大并发 8。",
+    "result": "输出 199.97 token/s，输入输出合计 626.6 token/s，TTFT 均值 372.5 ms，P99 为 526.7 ms。",
+    "limits": "仅 16 个样本，尾部数据不足。没有自然结束、答案质量和相同配置的重复统计。",
+    "trial": "先核查随机长度与实际 usage，扩大样本观察尾延迟，再复测自然输出的正确请求数。",
+    "urls": [
+      "https://doc.jygpu.com/elflames/elflame-dev.html"
+    ],
+    "checked": "2026-12-30"
+  }
+]
