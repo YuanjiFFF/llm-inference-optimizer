@@ -83,10 +83,10 @@ async def run(args, jobs, times, out):
         headers["Authorization"] = "Bearer " + os.environ["LLM_PROBE_KEY"]
     url = args.url.rstrip("/") + "/v1/completions"
     client_info = dict(
-        load="scheduled-arrival-v1", rps=args.rps,
+        load="scheduled-arrival-v1", rps=args.rps, timing_policy=probe.TIMING_POLICY,
         schedule_sha=probe.sha(json.dumps(times, separators=(",", ":"), allow_nan=False)),
         build=args.build, model_sha=probe.sha(args.model), timeout_s=args.timeout,
-        generation=dict(temperature=0, n=1, ignore_eos=False, add_special_tokens=False, stream=True),
+        generation=probe.generation_settings(args),
         scoring="exact-strip-v1" if args.score_exact else "none",
         labels_sha=probe.sha(json.dumps([job[3] for job in jobs])) if args.score_exact else None)
     failed = 0
@@ -157,6 +157,7 @@ def main():
         p.add_argument("--"+flag, type=Path)
     p.add_argument("--concurrency", type=int, help="client-side maximum simultaneous requests")
     p.add_argument("--score-exact", action="store_true")
+    probe.token_id_options(p)
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--start-round", type=int, default=1)
     p.add_argument("--limit", type=int, default=512)

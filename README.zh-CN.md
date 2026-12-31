@@ -93,6 +93,18 @@ python3 inference_agent.py device-cases --hardware BR166C --summary
 
 仓库收录 **[37 条带适用条件的经验扩展](assets/extensions/)** 和 **[10 家厂商的 16 条国产加速卡公开资料](references/devices.md)**。[案例索引](references/public.md)包含 vLLM、SGLang 和 llama.cpp 的优化与退化记录。公开案例用于提出实验假设，项目实测另行报告。
 
+## 有多少请求按时答对了？
+
+这个例子无需模型或服务。命令里的时限仅供演示。
+
+```bash
+python3 inference_agent.py service-report --demo --first-ms 200 --total-ms 900 --gap-ms 300
+```
+
+5 条合成请求里，4 条成功返回，2 条符合延迟要求，只有 1 条还答对了并通过质量检查。[查看失败和未评分请求如何计入结果](references/service.md)。
+
+若本机接口支持 `return_token_ids`，在两组 `probe` 或 `arrival` 命令中都加上 `--return-token-ids`。客户端会核对服务回传的输入 ID，报告每个输出 token 的平均交付时间（TPOT）和样本数。若所有 token 一次发完，TPOT 显示为缺失。[流式协议与计时方法](references/probe.md)
+
 <details>
 <summary><strong>更多离线命令和可选依赖</strong></summary>
 
@@ -126,8 +138,10 @@ python3 -B rebuilt.py check
 python3 -B rebuilt.py guide > rebuilt.md
 ```
 
+流式测试用临时本机服务发送合成响应。缺少 `aiohttp` 时会跳过这部分测试。要单独测客户端 CPU 开销，可另跑[内存流式回放脚本](tests/bench_streaming.py)。
+
 ```bash
-python3 -B tests/test_distribution.py
+python3 -B -m unittest discover -s tests -v
 ```
 
 </details>

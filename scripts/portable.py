@@ -76,7 +76,8 @@ start 可用 --hardware 910b3 --features image,pdf 声明实际条件。device-c
 - 遇到 MoE 模型，核实 implementation.expert_audit 的声明和实际路由层。按 docs routes 用 check-routes 比对相同位置的专家集合、选中顺序和归一化后权重，并在批次换序后复核。转换为 GGUF 时查 docs gguf，用 gguf-info 核验布局及支持的配置字段。
 - 复用前缀时，对比整段重算、单 token 和多 token 追加。核实混合层的实际状态后，用 cache-plan 从配置和独立请求清单生成必查项，再用 check-trace --coverage 核对两份采样。命令见 docs numerics。分开测首次建立、命中、复制和未命中的代价。
 - 用 baseline --template 记录原始、推荐和其他可比构建的调优结果。用 baseline --check tuning.json --plan plan.json 防止使用较弱的基线。按每轮前后较快对照汇报，保留各轮漂移与延迟变化。
-- 协议提供增量 token ID 时用 probe --require-token-ids。没有 ID 就按文本核对。默认拒绝纯空白，只为诊断有效计算量时明确加 --diagnose-whitespace，并标出无效回答。检查自然输出是否全部触顶。
+- 用相同客户端和选项跑对照。probe 与 arrival 可用 --require-token-ids 核验已有增量 ID，或用 --return-token-ids 向兼容接口显式请求。查 docs probe 核对输入回传和客户端 TPOT 样本量。没有 ID 就按文本核对。默认拒绝纯空白，只为诊断有效计算量时明确加 --diagnose-whitespace，并标出无效回答。检查自然输出是否全部触顶。
+- 有时限时用 service-report 分开看按时完成和按时答对。没有评分时按时答对数未知，失败仍占全部请求的分母。
 - 登记 holdout 和 regressed 需要冻结清单与本次构建绑定的证明。用 docs holdout 核对防止重用验收数据的范围。
 
 ## 优化步骤

@@ -66,6 +66,18 @@ python3 -B "$SKILL_DIR/scripts/extensions.py" --show metal-gemma-repro
 - [vLLM Ascend 模型接入](https://github.com/vllm-project/vllm-ascend/blob/main/.agents/skills/vllm-ascend-model-adapter/SKILL.md) 适合核对昇腾接入路径和真实权重验收。
 - [TensorRT-LLM 性能优化](https://github.com/NVIDIA/TensorRT-LLM/blob/main/.claude/skills/perf-optimization/SKILL.md) 适合查阅性能分析和特定后端的算子优化流程。
 
+## 流式压测怎样与成熟工具对照
+
+以下对照关注统计口径和验证方法。链接指向各项目的公开实现或文档。复现实验时记录部署版本、采集器版本和命令。
+
+| 项目和参考点 | 本工具的处理 | 仍需单独验证 |
+|---|---|---|
+| vLLM [增量 ID 协议](https://docs.vllm.ai/en/v0.32.0/api/vllm/entrypoints/openai/completion/protocol/) 与 [bench serve](https://github.com/vllm-project/vllm/blob/main/vllm/benchmarks/serve.py) | [按需请求 ID](probe.md)，核对回传输入和增量输出总数，区分首个 ID 和首段可见文字 | 各后端是否实现相同字段、EOS 如何计数、回传是否影响吞吐 |
+| SGLang [按请求统计 TPOT](https://github.com/sgl-project/sglang/blob/main/docs/docs/references/production_metrics.mdx) | 先求每条流的平均交付间隔，再算 P95。扣除首包所有 ID，排除单包样本并报告覆盖数 | 客户端含分块与传输延迟。对齐服务端时要核对起止点、首包数量和样本集合 |
+| AIPerf [满足时限的吞吐](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/goodput.md) 与 [模拟服务](https://github.com/ai-dynamo/aiperf/blob/main/tests/aiperf_mock_server/README.md) | [服务报告](service.md)分列按时完成和按时答对。用本机流式服务测试并包、断流、错误回传和缺失 ID | 合成响应不用于报告模型质量或设备速度。高压下还需验证采集器是否饱和 |
+| BBuf [配对验证](https://github.com/BBuf/AI-Infra-Auto-Driven-SKILLS/blob/main/skills/llm-serving-auto-benchmark/references/paired-validation.md) | [同负载对照](benchmark.md)拒绝混用新旧计时方式。保留逐题失败和变慢的轮次 | 计时标签相同不能证明客户端构建、缓存预热和运行顺序相同，需复核实验记录 |
+| vLLM Ascend [模型适配流程](https://github.com/vllm-project/vllm-ascend/blob/main/.agents/skills/vllm-ascend-model-adapter/SKILL.md) | [分项登记](porting.md)权重、并行布局、混批和端到端服务的验证状态 | 仅有模拟测试或静态配置的能力仍需用目标设备和真实权重实测 |
+
 ## 借鉴的方法与本地实现边界
 
 以下为 2026-12-29 查阅的公开做法。链接指向持续维护的项目，采纳前要确认当前版本。这里按实际目标独立实现，不需要安装外部工具集。

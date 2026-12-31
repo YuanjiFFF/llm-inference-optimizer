@@ -68,7 +68,8 @@ description: "Take an unfamiliar model, custom inference engine and server throu
 - **稀疏专家模型。** 在 implementation.expert_audit 中查看声明。按[路由核验](references/routes.md)检查真实入选 ID 和合并系数，核对单独与混批路径。改动线程和批量时分别设对照，保留退化组和相同错答。转换为 GGUF 时按[头部核验](references/gguf.md)检查倍率和布局，再查实际张量内容与前向。
 - **复用缓存前先验续写。** 分别测整段重算、已有缓存后追加单个及多个 token，再固定输入回放。混合层按[数值检查](references/numerics.md)用独立请求清单和实际层序生成覆盖计划，防止两边同时漏层。通过后分别测前缀建立、命中、复制和未命中的代价。
 - 调优阶段同时测原始配置和当前平台推荐配置。按[基线选择](references/benchmark.md)用 `baseline.py` 核对已测的合格构建和计划。分开报告同精度策略下的改动与跨编译策略的对照，保留原始构建与前后较快对照的结果。
-- 协议提供增量 ID 时加 `--require-token-ids`。分别报告 ID、文本、停止原因、空白、题目评分。自然输出全部触顶时不能推断完整回答用时。对照漂移覆盖收益时补测，连同有退化的延迟分项一起交付。
+- 用同一版客户端跑两组。服务默认给增量 ID 时加 `--require-token-ids`，需显式请求且接口兼容时用 `--return-token-ids`。按[流式记录](references/probe.md)核对输入回传、输出 ID、客户端 TPOT 覆盖数与首段可见文字。检查停止原因、空白和逐题得分。自然输出全部触顶时不能推断完整回答用时。对照漂移覆盖收益时补测，连同有退化的延迟分项一起交付。
+- 有响应时限时，在[服务报告](references/service.md)中分列按时完成和按时答对。保留所有失败样本。没有评分时把按时答对数标为未知。
 - 记录最终验收和回退前用[冻结清单](references/holdout.md)把报告、题集与构建绑定。失败后用新验收题，不得只改文件名、题号或顺序。
 
 ## 每轮优化

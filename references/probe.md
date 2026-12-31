@@ -43,13 +43,32 @@ python3 scripts/probe.py --url http://127.0.0.1:8000 --model MODEL_ALIAS --build
 {"choices":[{"index":0,"text":"the","token_ids":[373,85]}]}
 ```
 
-空文本片段可以携带 ID。计入 `completion_tokens` 的 EOS 也需提供，结束后不得再追加。只接受非负整数列表。若出现该字段的非 null 值，全流拼接后的总数必须与 usage 相等，部分返回或错误计数标记为失败。客户端只保留 `token_ids_sha256`，计算规则与输入整数数组一致。使用 `--require-token-ids` 拒绝完全缺失 ID 的流。该参数仅检查服务已经发送的字段，不会替服务开启 ID 选项。如果服务需要专属请求参数或返回累计序列，用协议适配器先转为增量，并核对词表、EOS、停用词及模板。
+空文本片段可以携带 ID。计入 `completion_tokens` 的 EOS 也需提供，结束后不得再追加。只接受非负整数列表。若出现该字段的非 null 值，全流拼接后的总数必须与 usage 相等，部分返回或错误计数标记为失败。客户端只保留输出序列摘要 `token_ids_sha256`、计数与时序，不保存 ID 序列。
+
+| 本机接口行为 | `probe` 和 `arrival` 的选项 |
+|---|---|
+| 只有文本和 usage | 保留默认参数。缺少 ID 时不推算 TPOT。 |
+| 默认返回增量 ID | `--require-token-ids` 检查完整性，保持请求体不变。 |
+| 需要显式请求，支持 [vLLM completions 扩展](https://docs.vllm.ai/en/v0.32.0/api/vllm/entrypoints/openai/completion/protocol/) | `--return-token-ids` 发送 `return_token_ids=true` 并要求完整增量 ID。先用短请求核对实际版本。 |
+| 需要其他参数或返回累计序列 | 用协议适配器先转为增量，核对词表、EOS、停用词及模板。 |
+
+服务若在顶层或 `choices[0]` 回传 `prompt_token_ids`，客户端核对长度、类型和完整序列摘要。即使长度相同，ID 不同也会记为 `prompt_token_ids_mismatch`。`prompt_ids_verified_n` 只数成功且核对过回传输入的请求。未回传只能核对 usage 中的数量。回传一致也不能证明模型内部使用了相同的状态。
+
+启用 ID 可能增加网络和解析开销。对照两组须使用同一选项。若生产流量只传文字，另测默认配置并分开报告。
 
 旧记录和只发文本的服务仍可计算吞吐。没有 ID 时只报告可见文本摘要的一致性，不能靠重新分词补证据。对照 JSON 的 `token_evidence` 列出内部实验组、每轮差异、缺失和跨轮变化，外部竞品不参与内部一致性判断。`output_verified` 表示内部组的输出文本和 ID 均对齐，不代表任务答对。外部吞吐目标中的 `met` 仅为算术比较，另查 `met_with_output_evidence`，并独立验证任务质量与数值状态。
 
 在 `arms.<组名>.compiler` 填写脱敏的编译器版本及实际选项，也可在各组相同的 `controls.compiler` 统一声明。自研内核还需对照上游高性能编译配置。A→B→A 的 `bracket_summary` 先逐轮对较快基线计算增幅，再取中位数。若前后基线绝对差值达到或超过候选与较快基线的绝对差值，会提示该轮易受漂移影响。极小样本上该检查不能替代重复测量。
 
 ## 解释记录
+
+`client.timing_policy` 为 `sse-frame-received-v2` 的记录，在客户端读完 SSE 事件、解析 JSON 前计时。正常流的 `end_ms` 记在收到 `[DONE]` 时，避免把最终摘要与判分耗时算进单条响应延迟。下一条请求仍会受到客户端处理速度影响。两个版本的采集结果不混用。
+
+完整增量 ID 流额外记录 `token_timing`。只计携带新增 ID 的事件，忽略空列表、单独的 usage 帧和结束标记。
+
+- `id_ttft_p95_ms` 汇总从实际发出到首个带输出 ID 事件的等待。首个 ID 可能没有可见文字。
+- 单条请求的客户端 TPOT 为 `(last_ms − first_ms) / (输出 ID 总数 − first_count)`。若总共 5 个 ID，首包 2 个，后续 3 个用时 36 ms，结果为 12 ms/token。该值包含传输与分块影响，不能推导设备单步耗时。
+- `client_tpot_p95_ms` 是上述请求均值的 P95。只有一包、没有完整 ID 或时间差为零时，该请求不计入 TPOT。用 `id_ttft_n`、`client_tpot_n` 和 `bundled_first_n` 核对各自覆盖量与首包含多个 ID 的请求数。无有效样本时分位数为 null。
 
 每行一轮，含 `mode`、`concurrency`、`round` 和按原始题序排列的 `requests`。记录的 `start_ms`、`first_ms`、`second_ms`、`end_ms` 共用本轮单调时钟起点，单位毫秒。首段和第二段指非空文本片段，可能合并多个 token，不能把片段间隔当成逐 token 间隔。没有第二段时该字段为 null。
 
@@ -58,6 +77,16 @@ python3 scripts/probe.py --url http://127.0.0.1:8000 --model MODEL_ALIAS --build
 若同一流返回不同响应 ID 或模型名、输出计数倒退、总数不符、结束后继续输出或缺失结束标记，保留失败原因 `failure`。工具按服务端 usage 核对输入数量、输出上限和回放长度。请求异常时保留该行并标记 `ok=false`，未取得的计数或时间为 null。所有轮次完成后返回 1。不要删除异常题后再计算总分。全为空白的响应会标记异常。重复标点需单独抽查。
 
 保存匿名 ID、计时、计数、采集设置、可选判分及摘要，不保存输入和响应原文。输入摘要对无空格的整数数组 JSON 做 SHA-256，输出摘要对拼接后的可见文本 UTF-8 做 SHA-256。二者都只用于一致性检查。连续 32 个相同非空白字符触发 `repeat`，可能误报，不能代替评分。需质量验证时，用本地评分器在计算摘要前对同一份响应判分，按 ID 与轮次补充结果。保留模型版本、硬件、构建、服务参数等独立运行清单。
+
+## 单独复测客户端 CPU 开销
+
+在源码仓库运行 `python3 -B tests/bench_streaming.py`。默认只比较每帧重建 JSON 解析器和复用解析器。要比较两个版本的完整接收与校验逻辑，可把旧版采集器另存为 `../previous_probe.py`，追加 `--baseline ../previous_probe.py`。该参数会导入并执行指定的本地 Python 文件，只传自己信任的版本。单文件发行版不含此开发测试。
+
+脚本在内存中回放相同的 SSE 字节，分别测纯文本和携带输出 ID 的流。每条请求有 512 个输出事件，另含用量和结束帧。每组先预热 2 对，再交替顺序测 12 对，每对每版 48 条。对比回答摘要、输出 ID 摘要、判分和停止信息，结果不一致就中止。`median_paired_reduction_pct` 先逐对计算 `100 × (1 − 新版 CPU 时间 / 旧版 CPU 时间)` 再取中位数。结合每对原始数据和快于基线的组数判断波动。
+
+这项微基准只测客户端接收、解析与校验。它没有真实网络、排队或模型计算。评估服务吞吐时应使用同一版客户端分别跑两个服务。
+
+仓库的[完整采集对照记录](https://github.com/YuanjiFFF/llm-inference-optimizer/blob/main/tests/evidence/streaming-client-cpu.json)使用旧版 `af9d8e5` 和记录中标明摘要的新版脚本，在 Python 3.12.16 上执行。纯文本每条请求的 CPU 时间按配对中位数下降 25.2%（12/12 对下降），带输出 ID 时下降 18.8%（11/12 对下降）。[仅替换解析器的对照记录](https://github.com/YuanjiFFF/llm-inference-optimizer/blob/main/tests/evidence/streaming-decoder-cpu.json)另列。两组实验各有波动，结果不能相加，也不作为后续版本的通过门槛。
 
 ## 区分空白续写和协议失败
 

@@ -9,10 +9,10 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .probe import unique_fields, sha
+    from .probe import unique_fields, sha, percentile, token_latencies
     from . import split_eval
 else:
-    from probe import unique_fields, sha
+    from probe import unique_fields, sha, percentile, token_latencies
     import split_eval
 
 NATURAL = dict(temperature=0, n=1, ignore_eos=False, add_special_tokens=False, stream=True)
@@ -39,10 +39,6 @@ def digest(v):
     return isinstance(v, str) and bool(re.fullmatch("[a-f0-9]{64}", v))
 
 
-def percentile(xs, q):
-    return sorted(xs)[math.ceil(q*len(xs))-1] if xs else None
-
-
 def limits(first=None, total=None, gap=None, minimum=None, errors=None, cost=None):
     for v in (first, total, gap):
         require(v is None or (number(v) and v>0), "延迟预算须为正数，单位毫秒")
@@ -64,8 +60,11 @@ def assess(run, cap):
     require(all(positive(run[k]) for k in ("round","planned_rounds","start_round")), "轮次元数据缺失")
     require(digest(client["model_sha"]) and isinstance(client["build"],str) and
             client["build"].strip() and client["scoring"],"缺少模型、构建或评分信息")
+    expected_generation = dict(NATURAL)
+    if "return_token_ids" in client["generation"]:
+        expected_generation["return_token_ids"] = True
     require(positive(client.get("timeout_s")) and client["scoring"] in ("none","exact-strip-v1")
-            and split_eval.canonical(client["generation"])==split_eval.canonical(NATURAL),
+            and split_eval.canonical(client["generation"])==split_eval.canonical(expected_generation),
             "不是预期的自然回答配置或评分方式")
     if client["scoring"]!="none":
         require(digest(client["labels_sha"]), "缺少评分依据摘要")
@@ -80,6 +79,7 @@ def assess(run, cap):
     rps = client["rps"]
     require(rps is None or (number(rps) and rps>0), "无效到达速率")
     timed = cap["first_ms"] is not None and cap["total_ms"] is not None
+    latency_budget = cap["first_ms"] is not None or cap["total_ms"] is not None
     for i,x in enumerate(rows):
         uid = x["id"]
         require(isinstance(uid,str) and uid.strip() and uid not in ids and digest(x["input_sha"])
@@ -141,6 +141,8 @@ def assess(run, cap):
                    late_total=cap["total_ms"] is not None and totals[-1]>cap["total_ms"],
                    stalled=cap["gap_ms"] is not None and gap is not None and gap>cap["gap_ms"])
         counts.update(k for k,flag in flags.items() if flag)
+        if latency_budget and not (flags["late_first"] or flags["late_total"] or flags["stalled"]):
+            counts["on_time"]+=1
         if not any(flags.values()) and not x.get("retried"):
             counts["clean"]+=1
             if timed and correct is True:
@@ -158,6 +160,9 @@ def assess(run, cap):
     n=len(rows)
     failure_pct=counts["failed"]*100/n
     scored=not counts["unscored"] and (client["scoring"]!="none" or len(firsts)>0)
+    delivery = token_latencies(rows)
+    if expected_generation.get("return_token_ids"):
+        require(delivery["id_ttft_n"] == len(firsts), "成功请求缺少声明的 token ID 记录")
     correct=counts["correct"] if scored else None
     good=counts["good"] if scored and timed else None
     good_pct=100*good/n if good is not None else None
@@ -180,6 +185,9 @@ def assess(run, cap):
         verdict="未达标" if reasons else ("待核实" if review else "该轮满足指定指标")
     result=dict(round=run["round"],submitted=n,failed=counts["failed"],success=n-counts["failed"],
                 output_tokens=output_tokens,tok_s=output_tokens/wall,success_per_s=len(firsts)/wall,
+                on_time=counts["on_time"] if latency_budget else None,
+                on_time_per_s=counts["on_time"]/wall if latency_budget else None,
+                on_time_pct=100*counts["on_time"]/n if latency_budget else None,
                 correct=correct,correct_pct=100*correct/n if correct is not None else None,
                 correct_per_s=correct/wall if correct is not None else None,
                 failed_pct=failure_pct,failures=dict(failures),events=dict(counts),wall_s=wall,
@@ -190,7 +198,7 @@ def assess(run, cap):
                 good_per_s=good/wall if good is not None else None,
                 cost_per_1000=cap["hourly_cost"]*wall*1000/(3600*good)
                 if good and cap["hourly_cost"] is not None else None,
-                result=verdict,reasons=reasons,review=review)
+                result=verdict,reasons=reasons,review=review,**delivery)
     return result,sha(json.dumps(keys,separators=(",",":"))),models
 
 
@@ -243,10 +251,12 @@ def self_test():
         return evaluate([run],budget)["rounds"][0]
     sample=demo()
     a=check(sample)
+    require(a["on_time"]==2 and a["on_time_pct"]==40 and a["on_time_per_s"]==2/1.3,
+            "latency-only goodput")
     require(a["good"]==1 and a["failed_pct"]==20 and a["events"]["stalled"]==1
             and a["result"]=="未达标" and a["events"]["late_first"]==1,"deadline check")
     raw=check(sample,limits())
-    require(raw["good_pct"] is None and raw["result"]=="仅报告实测" and not raw["review"]
+    require(raw["good_pct"] is None and raw["on_time"] is None and raw["result"]=="仅报告实测" and not raw["review"]
             and raw["correct"]==3 and raw["correct_pct"]==60 and raw["correct_per_s"]==3/1.3
             and raw["tok_s"]==16/1.3 and raw["success_per_s"]==4/1.3
             and a["correct_per_s"]==raw["correct_per_s"],"unconstrained metrics")
@@ -254,7 +264,7 @@ def self_test():
             and check(sample,limits(errors=20))["result"]=="该轮满足指定指标","explicit targets only")
     x=deepcopy(sample)
     x["requests"][0].pop("correct")
-    require(check(x)["good"] is None and check(x,limits())["correct_per_s"] is None
+    require(check(x)["good"] is None and check(x)["on_time"]==2 and check(x,limits())["correct_per_s"] is None
             and check(x,limits())["result"]=="仅报告实测","missing scores")
     for issue in (dict(repeat=True),dict(retried=True),dict(finish="length",output_tokens=64)):
         x=demo()
@@ -316,6 +326,14 @@ def render(report):
         print("| " + " | ".join(map(str,cells)) + " |")
     for x in report["rounds"]:
         ev=x["events"]
+        if x["on_time"] is not None:
+            print(f'- 第 {x["round"]} 轮按时完成 {x["on_time"]}/{x["submitted"]}，'
+                  f'每秒 {f(x["on_time_per_s"])} 次。此项只看成功和时限，未按正确性筛选。')
+        if x["id_ttft_n"]:
+            print(f'- 第 {x["round"]} 轮从发出到首个输出 ID 的 P95 为 {f(x["id_ttft_p95_ms"])} ms，'
+                  f'客户端 TPOT P95 为 {f(x["client_tpot_p95_ms"])} ms/token，'
+                  f'TPOT 样本 {x["client_tpot_n"]}/{x["success"]}，首包多 ID {x["bundled_first_n"]} 条，'
+                  f'核实输入 ID {x["prompt_ids_verified_n"]}/{x["success"]}。')
         print(f'- 第 {x["round"]} 轮。触顶 {ev.get("capped",0)}，疑似重复 {ev.get("repeated",0)}，'
               f'缺分 {ev.get("unscored",0)}，有间隔记录 {x["gap_coverage"]}，间隔 P95 为 {f(x["gap_p95_ms"])} ms。')
         for key,flag,label in (("first_ms","late_first","首段"),("total_ms","late_total","全程"),

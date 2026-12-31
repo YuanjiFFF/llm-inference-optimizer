@@ -13,8 +13,10 @@ from tempfile import TemporaryDirectory
 
 if __package__:
     from . import split_eval
+    from .probe import percentile as p95, token_latencies
 else:
     import split_eval
+    from probe import percentile as p95, token_latencies
 
 median = statistics.median
 
@@ -53,16 +55,15 @@ def digest(obj):
                                      sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def p95(values):
-    return sorted(values)[math.ceil(.95 * len(values)) - 1] if values else None
-
-
 def verify_client(record, arm, work):
     warnings = work["warnings"]
+    client = record.get("client", {})
+    timing = client.get("timing_policy", "legacy")
+    require(known(timing) and timing == work.setdefault("timing_policy", timing),
+            "mixed client timing policies, rerun both arms with the same client")
     if "client" not in record:
         warnings.add("部分记录缺 client，无法核验模型、构建、采样、负载或评分口径，仅供初筛")
         return
-    client = record["client"]
     if client.get("build") is None:
         warnings.add("部分记录未提供 --build，构建仅据计划，待核实")
     else:
@@ -84,6 +85,9 @@ def verify_client(record, arm, work):
     gen = client["generation"]
     require(isinstance(gen, dict) and {"temperature","n","ignore_eos","add_special_tokens","stream"} <= gen.keys()
             and gen["ignore_eos"] is (record["mode"] == "replay"), "generation settings inconsistent with mode")
+    if "return_token_ids" in gen:
+        require(gen["return_token_ids"] is True and all(
+            x.get("token_timing") is not None for x in record["requests"]), "missing requested token timing")
     require(known(client["load"]) and finite(client["timeout_s"]) and client["timeout_s"] > 0, "invalid load or timeout")
     score, labels = client["scoring"], client["labels_sha"]
     if score == "none":
@@ -186,7 +190,7 @@ def summarize(rows, c, mode, expected):
                 gap_n=len(longest), first_p50=median(first), first_p95=p95(first), second_p95=p95(gaps),
                 second_n=len(gaps), e2e_p95=p95(durations), repetitions=len(repeats), capped=len(cut),
                 accuracy=len(correct)/expected if scored else None, answer_rate=len(correct)/wall if scored else None,
-                correct=correct, wrong=wrong, repeated_ids=repeats, capped_ids=cut)
+                correct=correct, wrong=wrong, repeated_ids=repeats, capped_ids=cut, **token_latencies(rows))
 
 
 def read_arm(root, arm, common, work):
@@ -463,7 +467,9 @@ def evaluate(path, frozen=None, *, target_pct=None):
             return None if None in series else median(series)
         metrics = ("tok_s", "qps", "output", "wall_s", "first_p50", "first_p95", "second_p95",
                    "second_n", "e2e_p95", "answer_rate", "accuracy", "repetitions", "capped",
-                   "avg_inflight", "refill_p95", "visible_p95", "gap_p95", "gap_n")
+                   "avg_inflight", "refill_p95", "visible_p95", "gap_p95", "gap_n",
+                   "id_ttft_p95_ms", "client_tpot_p95_ms", "id_ttft_n", "client_tpot_n",
+                   "bundled_first_n", "prompt_ids_verified_n")
         data = {k:{m:med(k,m) for m in metrics} for k in arms}
         a, b = data["base"], data["candidate"]
         warnings = sorted(work["warnings"])
@@ -505,6 +511,11 @@ def evaluate(path, frozen=None, *, target_pct=None):
             warnings.append("最长可见停顿 P95 增加")
         if a["second_n"] != b["second_n"]:
             warnings.append("第二段覆盖数不同")
+        coverage = values("base","client_tpot_n") + values("candidate","client_tpot_n")
+        if any(coverage) and min(coverage) < plan["count"]:
+            warnings.append("客户端 TPOT 只覆盖部分请求，先核对样本、分块和输出长度")
+        if any(any(values(k,"bundled_first_n")) for k in arms):
+            warnings.append("首包合并了多个 ID，客户端 TPOT 已排除整个首包")
         lost, gained, repeated, cut, changed = set(), set(), set(), set(), set()
         changes = []
         if plan["mode"] == "natural":
@@ -564,7 +575,9 @@ def evaluate(path, frozen=None, *, target_pct=None):
             pairs["target"]["met_with_output_evidence"]=pairs["target"]["met"] and output_verified and not any(blanks.values())
         items.append(dict(concurrency=c, metrics=data, bracket=bracketed, **pairs,
                           bracket_summary=summary, whitespace_ids=blanks, repeated_ids_by_arm=repeated_by_arm, stop_changed_ids=stop_changed, capped_total=capped_arms, token_evidence=tokens, output_verified=output_verified,
-                          load_by_round={k:[{m:r[m] for m in ("avg_inflight","refill_p95")} for r in group(k)] for k in arms},
+                          load_by_round={k:[{m:r[m] for m in ("avg_inflight", "refill_p95", "id_ttft_n",
+                                         "client_tpot_n", "bundled_first_n", "prompt_ids_verified_n")}
+                                         for r in group(k)] for k in arms},
                           throughput_pct=diff(a["tok_s"],b["tok_s"]), qps_pct=diff(a["qps"],b["qps"]),
                           vs_refs_pct=comparisons, review=warnings, interaction=effect,
                           changes_by_round=changes, output_changed_ids=sorted(changed),
@@ -662,9 +675,14 @@ def render(report):
         print("已与冻结验收清单核对。历史使用情况需独立确认。")
     for row in report["results"]:
         a,b=(row["metrics"][k] for k in ("base","candidate"))
+        def show(key):
+            return "/".join("—" if v is None else f"{v:.1f}" for v in (a[key],b[key]))
+        if a["id_ttft_n"] or b["id_ttft_n"]:
+            print(f'- 并发 {row["concurrency"]}，首个输出 ID 等待 P95 前后为 {show("id_ttft_p95_ms")} ms，'
+                  f'客户端 TPOT P95 为 {show("client_tpot_p95_ms")} ms/token，'
+                  f'TPOT 样本数中位数为 {a["client_tpot_n"]}/{b["client_tpot_n"]}，'
+                  f'核实输入 ID 的请求数中位数为 {a["prompt_ids_verified_n"]}/{b["prompt_ids_verified_n"]}。')
         if any(item["visible_p95"] is not None for item in (a,b)):
-            def show(key):
-                return "/".join("—" if v is None else f"{v:.1f}" for v in (a[key],b[key]))
             print(f'- 并发 {row["concurrency"]}，首段可见文字 P95 前后为 {show("visible_p95")} ms，'
                   f'最长停顿 P95 为 {show("gap_p95")} ms，间隔样本数中位数为 {show("gap_n")}。')
     render_pairs(report)

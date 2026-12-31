@@ -93,6 +93,18 @@ The other commands search an offline index. `device` means a model number matche
 
 Explore **[37 conditional extensions](assets/extensions/)** and **[16 public records from 10 accelerator vendors](references/devices.md)**. The [case index](references/public.md) includes vLLM, SGLang and llama.cpp. Public cases suggest experiments. Report local results separately.
 
+## How many answers arrive on time and are correct?
+
+Run this example without a model or a server. The deadlines are illustrative.
+
+```bash
+python3 inference_agent.py service-report --demo --first-ms 200 --total-ms 900 --gap-ms 300
+```
+
+Of five synthetic requests, four finish successfully, two meet the latency limits and one also passes the answer and quality checks. [See how the report counts failures and ungraded answers](references/service.md).
+
+When a local endpoint supports `return_token_ids`, add `--return-token-ids` to `probe` or `arrival` on both runs. The client checks any echoed input IDs and reports time per output token (TPOT) with its sample count. If all tokens arrive in one event, TPOT is unavailable. [Streaming protocol and timing](references/probe.md)
+
 <details>
 <summary><strong>More offline commands and optional dependencies</strong></summary>
 
@@ -126,8 +138,10 @@ python3 -B rebuilt.py check
 python3 -B rebuilt.py guide > rebuilt.md
 ```
 
+The streaming tests use a temporary loopback server with synthetic responses. They skip if `aiohttp` is missing. To isolate client CPU overhead, run [the buffered SSE benchmark](tests/bench_streaming.py) separately.
+
 ```bash
-python3 -B tests/test_distribution.py
+python3 -B -m unittest discover -s tests -v
 ```
 
 </details>
