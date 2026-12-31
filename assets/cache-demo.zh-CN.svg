@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 296" width="1080" height="296" role="img" aria-labelledby="title desc">
+  <title id="title">请求 C 第一步的 KV 缓存</title>
+  <desc id="desc">槽位 0 残留了 A 的 18 个位置，连同 C 的 4 个位置共 22 个。重置后仅保留 C 的 4 个位置。</desc>
+  <rect width="1080" height="296" rx="18" fill="#111c2c"/>
+  <g font-family="DejaVu Sans, Noto Sans CJK SC, sans-serif" fill="#eef5ff">
+    <text x="36" y="48" font-size="25" font-weight="bold">KV 缓存 · 槽位 0</text>
+    <text x="1040" y="47" text-anchor="end" font-size="21" fill="#bbcbe0">请求 C   /   第 0 步</text>
+    <path d="M36 72H1044" stroke="#35445a"/>
+    <g font-size="23" font-weight="bold">
+      <text x="36" y="127">直接复用</text>
+      <text x="36" y="197">重置后</text>
+    </g>
+    <rect x="230" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="256" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="282" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="308" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="334" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="360" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="386" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="412" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="438" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="464" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="490" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="516" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="542" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="568" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="594" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="620" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="646" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="672" y="101" width="20" height="34" rx="4" fill="#ff916f"/>
+    <rect x="698" y="101" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="724" y="101" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="750" y="101" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="776" y="101" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="230" y="171" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="256" y="171" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="282" y="171" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="308" y="171" width="20" height="34" rx="4" fill="#54dfc0"/>
+    <rect x="334" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="360" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="386" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="412" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="438" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="464" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="490" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="516" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="542" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="568" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="594" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="620" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="646" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="672" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="698" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="724" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="750" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <rect x="776" y="171" width="20" height="34" rx="4" fill="#2b374b"/>
+    <g font-family="DejaVu Sans Mono, monospace" font-size="28" font-weight="bold" text-anchor="end">
+      <text x="1040" y="128" fill="#ffad92">18 + 4 = 22</text>
+      <text x="1040" y="198" fill="#64eacb">0 + 4 = 4</text>
+    </g>
+    <rect x="36" y="248" width="16" height="16" rx="3" fill="#ff916f"/>
+    <rect x="435" y="248" width="16" height="16" rx="3" fill="#54dfc0"/>
+    <g font-size="20" fill="#c3cfe1">
+      <text x="64" y="264">请求 A 残留的缓存</text>
+      <text x="463" y="264">当前请求 C 的缓存</text>
+      <text x="1040" y="264" text-anchor="end">CPU 合成实验</text>
+    </g>
+  </g>
+</svg>
