@@ -98,3 +98,9 @@ python3 -B "$SKILL_DIR/scripts/start.py" --goal inspect --model-id example-model
 ## 国产卡与多模态负载
 
 优先复用正在运行的设备和请求证据。已知型号传 `--hardware 910b3` 等英文标识。`device_evidence` 返回[离线案例](devices.md)的编号，只有厂商线索时不推断型号。`--features image,multi_image,pdf,ocr,office` 仅传已确认的标签。多图同时带 image，Word、Excel 和幻灯片同时带 office。涉及图片与文档时按[入口流程](multimodal.md)先验证信息没有丢失。
+
+## 缺少配置文件的原生推理工程
+
+- 默认只按名称、文件大小和目录结构寻找单个候选二进制权重，排除常见分词器文件。`static.raw_checkpoint.selection=unverified` 说明格式仍待验证。
+- 已允许检查头部时，`--headers` 对旧版 llama2.c 的候选文件读取 28 字节。按层数、注意力头、KV 头、共享嵌入等推算大小，要求与实际文件一致。自动发现阶段最多检查 32 个候选目录。该格式没有魔数。`single` 只代表文件头和大小吻合，仍需从实际加载器核实模型身份、运行精度与输出。存在多份权重、文件截断或声明冲突时，先核对部署配置。
+- `implementation.kernels` 在支持的原生源码中列出至多 12 个候选项，含定义范围、调用位置、访存和循环线索、可回退的试验建议及验证项。检查宏、重载、模板和后端分派。静态命中不能证明实际执行。按[热点分析](profiling.md)对应计时和调用位置。

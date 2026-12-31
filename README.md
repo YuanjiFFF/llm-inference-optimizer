@@ -39,7 +39,9 @@ python3 inference_agent.py report cpu-trials.json --out cpu-trials.html
 
 Open `cpu-trials.html` to see **why a configuration was rejected or kept**. The controller rejects stale cache state before timing it. It then measures cache reuse against full recomputation with synthetic weights on your CPU. Each new trial starts from the last accepted configuration. Results vary by machine. Use new filenames when repeating the example.
 
-For a real engine, [define the allowed settings and budget](references/autotune.md). The agent can [read a profiler trace](references/profiling.md), prioritize one change at a time and use an explicitly selected local adapter to run paired trials. It retries mixed results once, rejects regressions and resumes from a private history. You can also supply [raw benchmark records](references/benchmark.md). The adapter handles resource cleanup. Final validation uses independent inputs.
+For a real engine, [define the allowed settings and budget](references/autotune.md). The agent can [read a profiler trace](references/profiling.md) and run paired trials through a trusted local adapter or audit [raw benchmark logs](references/benchmark.md). **A retry keeps the evidence from the first run.** The controller checks both execution orders, baseline noise, total throughput and large slowdowns. It can also test two approved settings together after measuring each separately. Final validation uses independent inputs. The adapter handles cleanup.
+
+Existing plans work with single-setting search by default. Start a fresh state file for this decision policy. Keep previous results for comparison.
 
 ## Choose a starting point
 
@@ -81,6 +83,15 @@ Use an existing project directory here too. This scan reads files without import
 - Check `selected` against the deployed model and engine. Look in `notes` for conflicts.
 - Use `implementation.sites` when available to find candidate source files and line numbers. Confirm the live execution path before editing.
 - Resolve `questions` from project evidence first. A static scan leaves `runtime_verified` false.
+
+**From a hot operation to a source line.** For a CPU engine with a local Chrome trace, link the measurements to the scan. These commands only inspect local files.
+
+```bash
+python3 inference_agent.py start --project "../my-engine" --goal optimize --json > source-map.json
+python3 inference_agent.py profile-trace trace.json.gz --source-map source-map.json --json > profile.json
+```
+
+Follow `cpu.operations[].source_indices` into `implementation.kernels` for likely definitions, callers, loop patterns and correctness checks. For instance, a row-wise matrix-vector product suggests testing output-row blocking while preserving accumulation order. Verify the active code path before editing. For a legacy llama2.c checkpoint, add `--headers` to inspect the 28-byte header and check the expected file size. This cannot confirm model identity or runtime precision.
 
 ## Start on a shared server
 

@@ -5,6 +5,7 @@ scan(root: Path, model_type=None, text_model_type=None) -> dict for an approved 
 model_sites is a ranked list of model-specific declaration hints, if requested.
 roles maps each role to status (candidate/ambiguous/not_found), candidates
 (relative path, 1-based line, kind), hit_lines, truncated, and next_evidence.
+kernels lists C/C++ definition and loop hints with bounded lexical call sites.
 coverage reports visited entries, read files, byte counts and skipped reasons.
 A hit cannot prove reachability. No snippets or absolute paths are returned.
 """
@@ -20,7 +21,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 LIMITS = dict(entries=12000, files=2500, bytes=16 << 20, file_bytes=512 << 10,
-              depth=12, line_bytes=8192, per_role=5)
+              depth=12, line_bytes=8192, per_role=5, kernels=12, kernel_calls=8,
+              kernel_tokens=300000, kernel_file_tokens=65536, kernel_symbols=4096)
 SOURCE = {".py", ".cc", ".cpp", ".c", ".h", ".hpp", ".cxx", ".cu", ".cuh", ".rs",
           ".go", ".hip", ".mlu", ".metal", ".m", ".mm", ".swift", ".zig", ".ts", ".js"}
 SKIP = {"tests", "test", "examples", "benchmarks", "fixtures", "docs", "venv", "node_modules",
@@ -225,6 +227,212 @@ def clues(data, suffix, skipped, theta=None, families=None, matches=None):
             yield role, rank, number
 
 
+# Names from traces and source are mapped to the same closed vocabulary. Never
+# return raw function identifiers, arguments, string contents or source text.
+NATIVE_SOURCE = {".c", ".cc", ".cpp", ".cxx", ".cu", ".cuh", ".hip", ".h", ".hpp", ".mlu", ".metal"}
+KERNEL_NAMES = {
+    "matmul": "matmul matrixmultiply matrixmul mm bmm addmm aclnnmatmul aclnnbatchmatmul aclnnmatmulv2",
+    "gemv": "gemv sgemv dgemv cblassgemv cblasdgemv matvec cublassgemv mublassgemv",
+    "gemm": "gemm sgemm dgemm cblassgemm cblasdgemm cublassgemm cublasgemmex mublassgemm mublasgemmex",
+    "dot": "dot dotproduct sdot cblassdot",
+    "softmax": "softmax scaledsoftmax",
+    "rmsnorm": "rmsnorm rmsnormalization",
+    "attention": "attention selfattention flashattention flashattn pagedattention scaleddotproductattention aclnnflashattentionscore",
+    "rope": "rotaryembedding rope applyrope applyrotaryposemb",
+    "collective": "allreduce ncclallreduce hcclallreduce allgather reducescatter",
+    "copy": "memcpy memmove cudamemcpy cudamemcpyasync aclrtmemcpy aclrtmemcpyasync musamemcpy musamemcpyasync",
+}
+OP_KEYS = {word: op for op, words in KERNEL_NAMES.items() for word in words.split()}
+
+
+def operation_key(name):
+    if not isinstance(name, str) or not 0 < len(name) <= 256:
+        return None
+    key = re.split(r"[<(]", name.strip(), maxsplit=1)[0].rsplit("::", 1)[-1]
+    return OP_KEYS.get(key.lower().removesuffix(".default").replace("_", ""))
+
+
+def kernel_guide(op, patterns):
+    if op in ("gemv", "matmul", "gemm", "dot"):
+        if "row_contiguous_mac" in patterns:
+            idea = "实测行数和归约宽度，试按输出行分块、交错预排权重以复用输入向量，保持每行累加顺序。"
+        elif "strided_mac" in patterns:
+            idea = "核对主步长和转置标志，分开计量预排开销与内循环连续访问的节省。"
+        else:
+            idea = "记录真实矩阵形状、步长和分派后端，对照一次匹配布局的分块实现。"
+        return "compute", idea, "覆盖非整块尾行、短归约和别名输入，核对逐步 logits、有效 KV、额外内存与初始化耗时。"
+    if op == "rope":
+        return "compute", "核实频率是否固定后试缓存正余弦表。", "核对动态缩放、非零位置和续写时 Q/K 与有效 KV。"
+    if op == "attention":
+        return "attention", "分长度计量缓存读取，试分块复用共享 KV 头。", "检查因果边界、变长填充、头映射和槽位复用。"
+    if op == "copy":
+        return "memory", "计量搬运方向和字节数，试复用目标缓冲。", "核对别名、异步依赖和跨请求隔离。"
+    if op == "collective":
+        return "communication", "按各卡就绪时间定位未隐藏的通信，试重叠独立计算。", "检查通信顺序、流依赖和归约误差。"
+    if op == "softmax":
+        return "compute", "确认行宽，试分行并行并保留稳定的减最大值路径。", "检查掩码、极值、归一化与累加精度。"
+    return "compute", "试并行独立归一化行，保持归约精度和顺序。", "检查极小方差、epsilon、残差别名和输出。"
+
+
+C_TOKEN = re.compile(rb'//|/\*|(?:u8|u|U|L)?R"([^()\\\s]{0,16})\(|\w+|\+=|\+\+|[^\s]')
+C_PAIR = {b')':b'(', b']':b'[', b'}':b'{'}
+CONTROL = {b'if', b'while', b'for', b'switch', b'catch', b'sizeof', b'return', b'noexcept'}
+
+
+def native_tokens(data, limit):
+    """Yield bounded tokens with line numbers. Ignore directives, comments and literals."""
+    closing = b""
+    skip = False
+    count = 0
+    for number, line in enumerate(data.split(b"\n"), 1):
+        if len(line) > LIMITS["line_bytes"]:
+            raise ValueError("kernel_long_line")
+        directive = skip or (not closing and line.lstrip().startswith(b"#"))
+        skip = directive and line.endswith(b"\\")
+        pos = 0
+        while pos < len(line):
+            if closing:
+                i = line.find(closing, pos)
+                if i < 0:
+                    break
+                pos = i + len(closing)
+                if len(closing) == 1 and (i - len(line[:i].rstrip(b"\\"))) % 2:
+                    continue
+                closing = b""
+                continue
+            m = C_TOKEN.search(line, pos)
+            if not m:
+                break
+            token = m.group()
+            pos = m.end()
+            if token == b"//":
+                skip = line.endswith(b"\\")
+                break
+            if token == b"/*":
+                closing = b"*/"
+            elif m[1] is not None:
+                closing = b")" + m[1] + b'"'
+            elif token in (b'"', b"'"):
+                closing = token
+            elif not directive:
+                if count >= limit:
+                    raise ValueError("kernel_token_limit")
+                count += 1
+                yield token, number
+
+
+def mac_kind(t, i, inner):
+    # A narrow shape match, deliberately excluding gathers and arbitrary offsets.
+    rhs = t[i+1:i+26]
+    if b";" in rhs:
+        rhs = rhs[:rhs.index(b";")]
+    if b"[" not in rhs or b"*" not in rhs:
+        return None
+    if (inner and len(rhs) == 13 and rhs[1] == b"[" and rhs[3] == b"*" and
+            rhs[5] == b"+" and rhs[7:9] == [b"]", b"*"] and rhs[10:] == [b"[",inner,b"]"]):
+        if rhs[6] == inner and rhs[2] != inner and rhs[4] != inner:
+            return "row_contiguous_mac"
+        if rhs[2] == inner and rhs[6] != inner and rhs[4] != inner:
+            return "strided_mac"
+    return "indexed_mac"
+
+
+def kernel_functions(t, lines, pairs, path, calls, skipped):
+    """Inspect non-overlapping function bodies. Parentheses and braces may span lines."""
+    resume = 0
+    for start, token in enumerate(t):
+        if start < resume or token != b"{" or start not in pairs:
+            continue
+        close = start-1
+        while close >= 0 and t[close] in (b"noexcept", b"override", b"const", b"final"):
+            close -= 1
+        if close < 0 or t[close] != b")" or close not in pairs or pairs[close] < 1:
+            continue
+        index = pairs[close]-1
+        name = t[index]
+        if name in CONTROL or not WORD.fullmatch(name):
+            continue
+        end = pairs[start]
+        resume = end+1
+        named = operation_key(name.decode("ascii"))
+        dispatch, backend, flags, loops = {}, {}, {}, []
+        for i in range(start+1, end):
+            x = t[i]
+            if x in (b"key_cache", b"value_cache", b"head_dim", b"head_size"):
+                flags.setdefault(x, lines[i])
+            if x == b"for" and t[i+1] == b"(" and i+1 in pairs:
+                next_body = pairs[i+1]+1
+                while loops and i > loops[-1][0]:
+                    loops.pop()
+                stop = pairs.get(next_body) if next_body < end and t[next_body] == b"{" else None
+                if stop is None:
+                    stop = next((j for j in range(next_body, min(next_body+64, end)) if t[j]==b";"), next_body)
+                header = t[i+2: min(next_body, i+25)]
+                var = header[header.index(b"=")-1] if b"=" in header and b"++" in header else None
+                loops.append((stop, var, lines[i]))
+            elif x == b"+=" and loops and i < loops[-1][0]:
+                kind = mac_kind(t, i, loops[-1][1])
+                if kind:
+                    flags.setdefault("inner_loop", loops[-1][2])
+                    flags.setdefault(kind, lines[i])
+            elif t[i+1] == b"(" and x not in CONTROL and WORD.fullmatch(x) and len(x)<=128:
+                if x in calls or len(calls) < LIMITS["kernel_symbols"]:
+                    sites = calls.setdefault(x, [])
+                    if len(sites) < LIMITS["kernel_calls"]:
+                        sites.append(dict(path=path, line=lines[i]))
+                    else:
+                        skipped["kernel_call_limit"] += 1
+                else:
+                    skipped["kernel_symbol_limit"] += 1
+                op = operation_key(x.decode("ascii"))
+                if op:
+                    dispatch.setdefault(op, lines[i])
+                    if x.lower().startswith((b"acl", b"cblas", b"cublas", b"mublas", b"hccl", b"nccl",
+                                             b"cuda", b"musa")) or op == "collective":
+                        backend.setdefault(op, lines[i])
+                if x in (b"cosf", b"cos", b"sinf", b"sin"):
+                    flags.setdefault(x[:3], lines[i])
+        hints = {named: {"definition":lines[index]}} if named else {}
+        macs = {k:v for k,v in flags.items() if isinstance(k,str)}
+        if macs and (named or {"row_contiguous_mac","strided_mac"} & macs.keys()):
+            hints.setdefault(named or "gemv", {}).update(macs)
+        if b"cos" in flags and b"sin" in flags and (b"head_dim" in flags or b"head_size" in flags):
+            hints.setdefault("rope", {})["rotary_trig"] = flags[b"cos"]
+        if b"key_cache" in flags and b"value_cache" in flags and "softmax" in dispatch:
+            hints.setdefault("attention", {}).update(key_access=flags[b"key_cache"],
+                    value_access=flags[b"value_cache"], softmax_call=dispatch["softmax"])
+        for key, line in backend.items():
+            hints.setdefault(key, {})["dispatch"] = line
+        for key, patterns in hints.items():
+            category, hypothesis, validation = kernel_guide(key, patterns)
+            yield name, dict(path=path, line=lines[index], end_line=lines[end], operation=key,
+                             patterns=[dict(kind=k,line=n) for k,n in patterns.items()],
+                             category=category, hypothesis=hypothesis, validation=validation)
+
+
+def native_scan(data, path, calls, kernels, remaining, skipped):
+    tokens, lines, stack, pairs = [], [], [], {}
+    try:
+        for token, number in native_tokens(data, min(remaining,LIMITS["kernel_file_tokens"])):
+            i = len(tokens)
+            tokens.append(token)
+            lines.append(number)
+            if token in (b"(",b"{",b"["):
+                stack.append(i)
+            elif token in C_PAIR and stack and tokens[stack[-1]] == C_PAIR[token]:
+                other = stack.pop()
+                pairs[other], pairs[i] = i, other
+    except ValueError as exc:
+        skipped[str(exc)] += 1
+        return len(tokens)
+    for name, record in kernel_functions(tokens, lines, pairs, path, calls, skipped):
+        if len(kernels) < LIMITS["kernels"]:
+            kernels.append((name, record))
+        else:
+            skipped["kernel_output_limit"] += 1
+    return len(tokens)
+
+
 def linked(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) &
                                               getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
@@ -293,6 +501,7 @@ def scan(root: Path, model_type=None, text_model_type=None) -> dict:
     counts, skipped, languages = Counter(), Counter(), Counter()
     top = {role:[] for role in ROLES}
     rope_constants = []
+    kernels, calls, kernel_tokens = [], {}, 0
     total = entries = files = 0
     exhausted = False
     while queue and not exhausted:
@@ -351,6 +560,9 @@ def scan(root: Path, model_type=None, text_model_type=None) -> dict:
                         continue
                     languages[suffix] += 1
                     path = child.as_posix()
+                    if suffix in NATIVE_SOURCE:
+                        kernel_tokens += native_scan(data, path, calls, kernels,
+                                                     LIMITS["kernel_tokens"] - kernel_tokens, skipped)
                     constants, matches=[], []
                     for role, rank, number in clues(data, suffix, skipped, constants, families, matches):
                         counts[role] += 1
@@ -380,12 +592,15 @@ def scan(root: Path, model_type=None, text_model_type=None) -> dict:
     coverage = dict(entries=entries,files_read=files,files_scanned=sum(languages.values()),
                     bytes_read=total,by_extension=dict(languages),skipped=dict(skipped),
                     budget_exhausted=exhausted,limits=dict(LIMITS))
+    coverage["kernel_tokens"] = kernel_tokens
     return dict(evidence="static_hints_only",runtime_verified=False,roles=roles,coverage=coverage,
                 rope_constants=rope_constants,
+                kernels=[dict(k, calls=calls.get(name, [])) for name,k in kernels],
                 model_sites=[dict(path=p,line=n,kind=MODEL_KINDS[r],matched_configs=list(sources))
                              for r,p,n,sources in model_sites],
                 limitations=["候选行以框架根目录为起点，按声明、调用、赋值、引用线索排序，未验证实际可达性。",
                              "静态词法可能漏掉动态注册、宏、别名和跨行表达式，也可能误判注释或字符串。",
+                             "算子按函数体和循环线索定位，调用点只按同名匹配，须核对重载、内联及运行轨迹。",
                              "多处命中要从启动入口核实调用链。跳过项、预算和未命中项都不能证明缺少实现。"])
 
 
@@ -422,6 +637,9 @@ def self_test():
         assert roles["forward"]["status"] == "ambiguous" and roles["forward"]["hit_lines"] == 2
         assert roles["registration"]["hit_lines"] == 1 and roles["registration"]["candidates"][0]["line"] == 6
         assert roles["collectives"]["hit_lines"] == 1
+        assert {k["operation"] for k in result["kernels"]} == {"collective", "matmul"}
+        mm = next(k for k in result["kernels"] if k["operation"] == "matmul")
+        assert mm["patterns"] == [dict(kind="dispatch", line=4)]
         assert not any(s in json.dumps(result) for s in ("NEVER",str(project),"api_key.py","link.py"))
         assert result["coverage"]["files_scanned"] == 4
         if os.name == "posix":

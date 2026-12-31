@@ -54,11 +54,12 @@ def validate(d):
             raise ValueError("字段无效 " + k)
 
 
-def discover(project):
+def discover(project, headers=False):
     """Only auto-pick a unique candidate in the bounded project tree."""
     models, roots, queue = [], [], [project]
     loose=set()
     budget, partial = 5000, False
+    binary_budget = 32
     while queue and budget>0:
         p = queue.pop(0)
         depth = len(p.relative_to(project).parts)
@@ -71,8 +72,14 @@ def discover(project):
                         partial = True
                         break
                     name = ent.name
-                    if name.startswith(".") or name in SKIP or ent.is_symlink():
+                    if name.startswith(".") or name in SKIP:
                         continue
+                    if ent.is_symlink():
+                        if name.lower().endswith(".bin"):
+                            files.add(name)  # Never infer uniqueness by dropping a linked sibling.
+                        continue
+                    if name.lower().endswith(".bin") and not ent.is_file(follow_symlinks=False):
+                        files.add(name)
                     if ent.is_dir(follow_symlinks=False) and depth < 5:
                         if not re.search(r"[\x00-\x1f]",name):
                             queue.append(p/name)
@@ -87,6 +94,16 @@ def discover(project):
                     partial = True
             if any(name.lower().endswith(".gguf") for name in files) and p not in models:
                 models.append(p)
+            if ("config.json" not in files and p not in models and any(n.lower().endswith(".bin") for n in files)
+                    and not any(n.lower().endswith(".safetensors") for n in files)):
+                if headers:
+                    if not binary_budget:
+                        partial = True
+                        continue
+                    binary_budget -= 1
+                binary = model_info.raw_candidate(p, files, headers)
+                if binary and binary["selection"] in {"unverified", "single"}:
+                    models.append(p)
             if depth <= 2 and files & MARKERS:
                 roots.append(p)
             elif depth <= 2 and any(Path(name).suffix.lower() in engine_map.SOURCE for name in files):
@@ -343,7 +360,13 @@ def implementation_route(info, paths, cfg, facts, env, vendor_hint=None):
     blockers=[]
     def add(role, signal, test):
         checks.append(dict(role=role, signal=signal, prove=test))
-    if not outer:
+    raw = info.get("raw_checkpoint", {})
+    if raw.get("selection") == "single":
+        inner = {**raw["dimensions"], **inner}
+        blockers.append("二进制头与 llama2.c 旧版布局相符。核实加载器、词表、共享输出头及实际计算精度。")
+    elif raw.get("selection") == "conflict":
+        blockers.append("二进制布局与模型配置冲突。核实权重来源、配置版本和加载器，勿合并推断。")
+    elif not outer:
         blockers.append("缺少可解析的模型配置，先从目标加载器确认架构与输入。")
     if not paths.get("framework"):
         blockers.append("缺少框架根目录。可先验证模型配置与参考，不能定位真实调用链。")
@@ -443,6 +466,7 @@ def implementation_route(info, paths, cfg, facts, env, vendor_hint=None):
         source=engine_map.scan(paths["framework"],model_type=outer.get("model_type"),
                                text_model_type=info.get("text_config",{}).get("model_type"))
         result["model_sites"]=source.get("model_sites",[])
+        result["kernels"]=source.get("kernels",[])
         if result["model_sites"]:
             add("registration","匹配模型家族的声明","先从 model_sites 跟到实际转换和注册，再核对通用 sites，确认没有进入其他模型的实现。")
         constants=source["rope_constants"]
@@ -463,8 +487,9 @@ def implementation_route(info, paths, cfg, facts, env, vendor_hint=None):
         add("attention","位置编码","核实位置嵌入类型、索引起点、缓存续写偏移和位置上限。")
     if paths.get("model"):
         m=paths["model"]
-        result["check_headers"]=any((m/name).is_file() and not (m/name).is_symlink()
-                                    for name in ("model.safetensors","model.safetensors.index.json"))
+        result["check_headers"]=raw.get("selection")=="unverified" or any(
+            (m/name).is_file() and not (m/name).is_symlink()
+            for name in ("model.safetensors","model.safetensors.index.json"))
     return result
 
 
@@ -521,7 +546,7 @@ def collect(project, settings, ask=False, headers=False):
     validate(settings)
     cfg = settings.copy()
     questions, notes, paths, selection = [], [], {}, {}
-    choices, partial = discover(project)
+    choices, partial = discover(project, headers=headers and "model" not in cfg)
     hints,links=runtime_hints(project,choices["model"])
     match = next(iter(links.values())) if links and len(set(links.values()))==1 else None
     if links and not match:
@@ -580,11 +605,18 @@ def collect(project, settings, ask=False, headers=False):
                     cfg[k]=v
     # A missing path stays absent. Never silently interpret it as the current directory.
     if "model" in paths or "framework" in paths:
-        info = model_info.inspect(paths.get("model"),paths.get("framework"))
+        info = model_info.inspect(paths.get("model"),paths.get("framework"),headers=headers)
     else:
         info = {}
     declared = info.get("text_config",{})
     outer = info.get("config",{})
+    raw = info.get("raw_checkpoint", {})
+    if raw.get("selection") == "unverified":
+        notes.append("仅发现 .bin 名称和大小线索。允许读取文件头时用 --headers 检查格式。")
+    elif raw.get("selection") == "single":
+        notes.append("仅核对 llama2.c 旧版布局的文件头和总字节数。模型身份和运行精度仍待验证。")
+    elif raw:
+        notes.append("无法唯一核验二进制权重，检查文件、分片、配置和加载器。")
     dtypes = {b.get("dtype") or b.get("torch_dtype") for b in (declared,outer)} - {None}
     norm = lambda s:extensions.norm("precision",s)
     if len({norm(x) for x in dtypes})>1 or ("precision" in cfg and any(
@@ -593,7 +625,10 @@ def collect(project, settings, ask=False, headers=False):
     if cfg.get("no_quantization") and any(b.get("quantization_fields") for b in (outer,declared)):
         notes.append("检测到量化相关字段，必须核查权重和实际执行路径，不能直接按未量化计入。")
     projected.update(cfg)
-    if projected.get("tp") and (declared.get("num_attention_heads") or outer.get("num_attention_heads") or 0)%projected["tp"]:
+    heads = declared.get("num_attention_heads") or outer.get("num_attention_heads")
+    if not heads and raw.get("selection") == "single":
+        heads = raw["dimensions"]["num_attention_heads"]
+    if projected.get("tp") and (heads or 0)%projected["tp"]:
         notes.append("查询头数无法均分，核实是否支持该并行布局。")
     if projected.get("max_running") and max(projected.get("concurrency",[0]))>projected["max_running"]:
         notes.append("部分客户端并发高于单批上限，分别观察排队与设备实际批量。")
@@ -609,7 +644,7 @@ def collect(project, settings, ask=False, headers=False):
                                    (device_evidence or {}).get("vendor_hint"))
     found_gguf = "model" in paths and add_gguf(paths["model"], info, notes, headers)
     if headers:
-        if "model" in paths and (not found_gguf or any((paths["model"]/name).is_file()
+        if "model" in paths and ((not found_gguf and not raw) or any((paths["model"]/name).is_file()
                  for name in ("model.safetensors","model.safetensors.index.json"))):
             info["header_audit"]=checkpoint.audit(paths["model"])
             if info["header_audit"]["status"]!="verified_headers":
@@ -809,12 +844,17 @@ def show(r):
         print("扩展检查",issue)
     if "header_audit" in r["static"]:
         print("权重文件头",r["static"]["header_audit"])
+    raw = r["static"].get("raw_checkpoint", {})
+    if raw.get("selection") == "single":
+        print("二进制布局线索",raw["format"],raw["storage_layout"],raw["dimensions"])
     if r.get("implementation"):
         for q in r["implementation"]["checks"]:
             print("适配核查",q["signal"],q["prove"])
         for q in r["implementation"]["verify_before_run"]:
             print("运行前",q)
-        print("具体文件与行号见 --json 下 implementation.sites。")
+        for kernel in r["implementation"].get("kernels",[])[:4]:
+            print("源码候选",kernel["operation"],kernel["path"],"第",kernel["line"],"行",kernel["hypothesis"])
+        print("具体文件、行号及验证方法见 --json 下 implementation.sites 和 kernels。")
     for q in r["questions"]:
         print("暂未指定",q["question"])
     print("缺少资料时先做静态诊断。设备节点数量不能证明有空闲卡可用。")
@@ -837,7 +877,7 @@ def main():
     ap.add_argument("--concurrency",type=number_list)
     for flag in ("--no-quantization","--no-speculative"):
         ap.add_argument(flag,action="store_true",default=None)
-    ap.add_argument("--headers",action="store_true",help="read selected model Safetensors and single-file GGUF headers")
+    ap.add_argument("--headers",action="store_true",help="read bounded legacy llama2.c .bin headers and selected Safetensors or GGUF headers")
     ap.add_argument("--save-config",type=Path,help="save user selections to a NEW local JSON file")
     ap.add_argument("--ask",action="store_true",help="interactive terminal prompts for missing information")
     ap.add_argument("--json",action="store_true",help="also use JSON in interactive mode")
