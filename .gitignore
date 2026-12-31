@@ -16,4 +16,7 @@ results/
 weights/
 rebuilt.py
 rebuilt.md
+cpu-trials.json
+cpu-trials.html
+example.html
 .DS_Store

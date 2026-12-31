@@ -55,6 +55,12 @@ start 可用 --hardware 910b3 --features image,pdf 声明实际条件。device-c
 - 有时限时用 service-report 分开看按时完成和按时答对。没有评分时按时答对数未知，失败仍占全部请求的分母。
 - 登记 holdout 和 regressed 需要冻结清单与本次构建绑定的证明。用 docs holdout 核对防止重用验收数据的范围。
 
+## 用实测决定下一轮
+
+先用 autotune --cpu-lab 跑本地合成权重，观察缓存隔离失败和真实 CPU 计时如何改变决策。autotune --demo 只演示分支。用户项目采用 docs autotune 里的流程。由 Agent 从生效配置和约束生成有界参数表。先核实基线，再用 profile-trace 解析短时间线，设备侧用 device-cases --plan --profile 选择验证项。按 next_trial 执行单项配对实验。使用已审查的隔离适配器时，--runner 可连续执行并保留历史。中断后必须先复核实例与恢复状态。独立验收另做。
+
+图文和 PDF 用 media-report 核对完整流程，默认仅本地准备。用 report 生成中英文离线 HTML，具体参数见 docs profiling、docs multimodal、docs report。
+
 ## 优化步骤
 
 1. **确认范围**。读取项目说明和实际启动配置，核对模型修订、架构、分词器、精度、并行方式、后端版本、设备分配与允许的实验范围。区分声明和已生效值。只评审材料时不运行压测。私有样本与凭据留在本地。

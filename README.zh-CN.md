@@ -30,6 +30,17 @@ kv_length  预期 4，实际 22，重置后 4
 
 去掉 `--summary zh` 可以查看完整的 JSON 对照结果和 CPU 计时。这些数字只描述本次合成实验。
 
+## 让实测结果决定下一轮实验
+
+```bash
+python3 inference_agent.py autotune --cpu-lab > cpu-trials.json
+python3 inference_agent.py report cpu-trials.json --out cpu-trials.html
+```
+
+打开 `cpu-trials.html`，看每个配置**为什么保留、复测或回退**。控制器先拦截会串请求的缓存实现，再用合成权重在本机 CPU 上交替测量正确复用缓存和全量重算的速度。每一轮从最近通过验证的版本开始。计时随机器负载变化，复跑时请换新文件名。
+
+接入真实框架时，Agent 根据项目整理[允许调整的参数和实验预算](references/autotune.md)，[读取性能时间线](references/profiling.md)，优先尝试最相关的一项改动。指定本地隔离执行器后，可连续运行配对实验，结果不稳定时复测一次，退化时回到保留配置，中断后能从私有记录恢复。也可以直接核验[原始压测日志](references/benchmark.md)。资源恢复由执行器负责，最终版本另用独立输入验收。
+
 ## 手头有什么，就从哪里开始
 
 | 你现在有 | 第一步 | 能得到什么 |
@@ -39,6 +50,9 @@ kv_length  预期 4，实际 22，重置后 4
 | 只有一台服务器 | [核对目标环境](#从共享服务器开始) | 分清设备可见性、服务活动和资源分配 |
 | 压测表或截图 | [复核对比口径](references/benchmark.md) | 检查输入输出量、答案质量和尾延迟是否可比 |
 | 已启动的 HTTP 服务 | [核对接口要求](references/probe.md) | 确认能否直接做本机流式测试，接口不兼容时选用替代方案 |
+| Profiler 导出文件 | [分析 JSON、CSV 或 gzip](references/profiling.md) | 分组检查设备热点、独占与重叠时间 |
+| 图片或扫描 PDF | [多模态端到端测试](references/multimodal.md) | 预处理耗时、首段可见文字、全程 P95 和评分 |
+| 多份实验结果 | [生成离线报告](references/report.md) | 中英文可折叠图表，省略请求正文和模型名 |
 
 ## 接入 Agent
 
@@ -91,7 +105,7 @@ python3 inference_agent.py device-cases --hardware BR166C --summary
 | PDF 处理变快 | 核对页码、图片顺序、表格单位和引用，[分别测量解析、OCR、视觉编码和生成耗时](references/multimodal.md)。 |
 | 某个矩阵形状的算子变快 | [复测相邻形状](references/transfer.md)，记录退化场景并保留回退路径。确定版本后用[未参与调优的样本](references/holdout.md)验收。 |
 
-仓库收录 **[37 条带适用条件的经验扩展](assets/extensions/)** 和 **[10 家厂商的 16 条国产加速卡公开资料](references/devices.md)**。[案例索引](references/public.md)包含 vLLM、SGLang 和 llama.cpp 的优化与退化记录。公开案例用于提出实验假设，项目实测另行报告。
+仓库收录 **[37 条带适用条件的经验扩展](assets/extensions/)** 和 **[10 家厂商的 20 条国产加速卡公开资料](references/devices.md)**。[案例索引](references/public.md)包含 vLLM、SGLang 和 llama.cpp 的优化与退化记录。公开案例用于提出实验假设，项目实测另行报告。
 
 ## 有多少请求按时答对了？
 
@@ -113,9 +127,13 @@ python3 inference_agent.py check
 python3 inference_agent.py start --demo
 python3 inference_agent.py compare --demo
 python3 inference_agent.py extensions --cases
+python3 inference_agent.py profile-trace --demo
+python3 inference_agent.py device-cases --hardware S4000 --plan --bottleneck attention --summary
+python3 inference_agent.py media-report --demo
+python3 inference_agent.py report --demo --lang en --out example.html
 ```
 
-四条命令依次运行离线自检、项目识别演示、性能对照演示和公开案例复算。完整用法见[命令行指南](inference_agent.md)。
+这些命令可离线试用项目识别、框架对照、公开案例复算、热点分析和图文验收。最后一条生成英文示例报告，移除 `--lang en` 可生成中文报告。完整用法见[命令行指南](inference_agent.md)。
 
 文本 HTTP 采集需要 `aiohttp`，图片与 PDF 检查分别使用 `Pillow` 和 `PyMuPDF`，OCR 需要本机 Tesseract 及语言包。图文探针默认只在本地准备请求，显式添加 `--send` 才会把原图发给本机服务，发送前请核对目标地址。
 

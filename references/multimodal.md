@@ -35,6 +35,30 @@ python3 -B "$SKILL_DIR/scripts/vision_probe.py" --model local-vl --image a.png -
 - 图文探针默认仅检查图片标头和准备请求。获得测试授权后加 `--send --url http://127.0.0.1:8000`，按参数顺序把 PNG/JPEG 原始字节与元数据交给本机 `/v1/chat/completions` 流式接口。先去掉敏感元数据，核实服务不会外转。单次 1 至 8 图，每图至多 8 MiB，总计 16 MiB 和 6400 万像素。需要认证时显式加 `--use-key` 读取 LLM_PROBE_KEY。仅支持所有图片在前、一个文本段在后的单轮协议。交错图文、多轮、原生文件接口按真实客户端重放，禁止改成纯文本。
 - 该探针一次只测一个请求。`preprocess_ms` 计客户端准备，`body_bytes` 是 JSON 字节数，`first_visible_ms` 与 `e2e_ms` 从连接开始计时。第一段非空白输出可能含多个 token。`usage` 缺项留空，模型名冲突或缺失需核对。无评分时 correct 为空，指定答案时仅去两端空白后精确比较。若标准答案为纯数字编号，single_digit_string_match 另查输出能否恰好找到这一个数字串，保留前导零。它不验证符号、语义、金额或单位，也不放宽精确匹配。服务不支持用量回传时按协议适配，不能把 SSE 消息数当 token 数。不要用单次耗时估计 P95 或服务容量。
 
+## 整份文档和图片的端到端回放
+
+用 `media-report` 在单并发下测从读取材料到流结束的等待。单图、多图和整份 PDF 按清单顺序逐一执行。先跑 `--demo` 可复算合成样本，无需文件、模型或服务。
+
+在独立目录准备 UTF-8 的 `cases.jsonl`，一行一题。清单中所有材料均使用相对本清单目录的路径。只接收明确指定的本地普通文件，拒绝外部地址、上级路径与符号链接。核对清单和文件内容，尤其注意原图的元数据和扫描页的个人信息。
+
+```json
+{"id":"photo","images":["ticket.png"],"prompt_file":"question.txt","expected_file":"gold.txt"}
+{"id":"pair","images":["front.jpg","back.jpg"],"prompt_file":"compare.txt","expected_file":"pair.txt"}
+{"id":"scan","pdf":"scan.pdf","prompt_file":"read.txt","expected_file":"number.txt"}
+```
+
+```bash
+python3 -B "$SKILL_DIR/scripts/media_report.py" --demo
+python3 -B "$SKILL_DIR/scripts/media_report.py" --manifest cases.jsonl --model local-vl --json
+```
+
+第二条只做准备，`success` 和 `correct` 未知。需要在已获授权的本机视觉服务上实跑时，追加 `--send --url http://127.0.0.1:8000`。如需认证再加 `--use-key`。多轮用 `--rounds 3`，原题按相同顺序复用，检查缓存冷热。单题身份、请求或标准答案发生变化时拒绝继续发送该题。每次正式对照前检查 `workload_sha256` 和各题 `request_sha256`。模型别名、图像编码或生成预算变化也会改变摘要，需逐项解释。
+
+- 扫描文档需本地 PyMuPDF，使用 RGB 全页渲染，默认 `--dpi 144`。每份 PDF 限 32 MiB 和 8 页，单页最多 1600 万像素，渲染成 PNG 后沿用图文探针的字节数和总像素限制。整份材料按原页序进入一个请求，超限、缺页、加密或无复制权限会失败。没有自动 OCR、抽页或降采样。上传的是页面图，原 PDF 和标准答案不发送。
+- `summary` 为全量，`rounds` 分轮，`groups` 分输入类型。`preprocess_p95_ms` 包含读取、PDF 渲染和请求编码，`render_p95_ms` 单列渲染。`first_visible_p95_ms` 和 `e2e_p95_ms` 从准备开始算到可见首段和 `[DONE]`，`service_p95_ms` 从连接开始算至 `[DONE]`，包含本机传输。后三项只统计通过的请求，同时报告样本量。`all_wall_p95_ms` 包含失败与判分开销。样本少于 20 条时 P95 为最大值。
+- 通过需正常结束、输出可见、模型名一致，若有标准答案须去除两端空白后完全匹配。失败保留在题数和总墙钟内。`pages_per_s` 只计成功 PDF 的页数。任何题缺标准答案时该组答对率、每秒答对数均未知。任一题未通过或缺少完整用量，不输出该组 token 吞吐。退出码 1 表示有失败，先核查 `rows` 中的失败项。复测须同样处理所有题。
+- 合成样本和本机模拟服务只验证流程。真实服务仍需换图、调换页序和核对设备时间线，验证图像确实到达模型。串行结果无法证明并发容量。
+
 ## 先定位时间花在哪里
 
 按相同请求 ID 关联客户端和服务端。分别留存文件字节数、页数、图数、分辨率、识别语言、预处理版本、实际网格、视觉占位数、文本与输出 token、失败原因。记录用户发起、上传完成、排队、解码或渲染、OCR 与版面、检索、处理器、主机到设备拷贝、视觉编码及投影、文本 Prefill、Decode、首段、最终重组各时间点。不要相加重叠阶段，端到端使用墙钟。只有服务端追踪能分解上传、队列和设备耗时。未测项标未知。确认输入 token 已否包含视觉部分，避免重复相加。

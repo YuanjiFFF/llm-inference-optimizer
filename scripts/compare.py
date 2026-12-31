@@ -223,11 +223,15 @@ def read_arm(root, arm, common, work):
                     require(record["mode"] == common["mode"], "natural/replay mixed")
                     stats = summarize(record["requests"], c, common["mode"], common["count"])
                     verify_client(record, arm, work)
-                    if common.get("bracket"):
+                    if common.get("bracket") or work.get("tuning"):
                         t,u=record.get("utc_start_ns"),record.get("utc_end_ns")
                         require(type(t) is int and type(u) is int and 0<t<u and
-                                (u-t)/1e9+0.001>=stats["wall_s"],"missing or invalid A-B-A timestamps")
-                        require(record.get("client",{}).get("build")==arm["build"],"A-B-A needs client build")
+                                (u-t)/1e9+0.001>=stats["wall_s"],"missing or invalid A-B-A timestamps or trial clock")
+                        require(record.get("client",{}).get("build")==arm["build"],"A-B-A needs client build or trial label")
+                        if work.get("tuning"):
+                            require(record["client"]["scoring"] == "exact-strip-v1" and
+                                    all(item.get("server_model_sha") for item in record["requests"]),
+                                    "tuning requires exact scoring and response model identity")
                         stats["utc"]=(t,u)
                     if work.get("frozen") is not None:
                         split_eval.check_inputs(record, work["frozen"])
@@ -412,7 +416,7 @@ def check_windows(runs):
     require(all(i[1]<=j[0] for i,j in zip(windows,windows[1:])), "A-B-A requires isolated runs")
 
 
-def evaluate(path, frozen=None, *, target_pct=None):
+def evaluate(path, frozen=None, *, target_pct=None, trial_data=None):
     plan = strict_json(path.read_text(encoding="utf-8-sig"))
     require(plan["mode"] in ("natural", "replay"), "mode must be natural or replay")
     require(all(type(plan[k]) is int and plan[k] >= 1 for k in ("rounds", "count")), "invalid sample size")
@@ -441,7 +445,7 @@ def evaluate(path, frozen=None, *, target_pct=None):
         require(len({a["build"] for a in arms.values()}) == 4, "distinct build labels required")
     else:
         require(not ({"b_only", "both"} & set(arms)), "reserved labels require interaction=true")
-    work = {"warnings": set(), "models": set(), "frozen": frozen}
+    work = {"warnings": set(), "models": set(), "frozen": frozen, "tuning": trial_data is not None}
     runs = {label: read_arm(path.parent.resolve(), arm, plan, work) for label, arm in arms.items()}
     compilers = [arm.get("compiler",arm["controls"].get("compiler")) for arm in arms.values()]
     if not all(map(known,compilers)):
@@ -588,6 +592,10 @@ def evaluate(path, frozen=None, *, target_pct=None):
         crossovers.append("A" if paired else "候选")
     if paired and reverses([i["interaction"]["a_with_b_pct"] for i in items]):
         crossovers.append("B 开启时的 A")
+    if trial_data is not None:
+        trial_data.update(runs=runs, plan=plan,
+                          settings={k:work.get(k) for k in ("generation","timing_policy","labels_sha",
+                                                            "load","timeout_s","scoring")})
     return dict(holdout_sha256=split_eval.digest(frozen) if frozen is not None else None,
                 scope="closed_loop_comparison_only", crossovers=crossovers, mode=plan["mode"],
                 workload=work["identity"], target_pct=target, rounds=plan["rounds"],

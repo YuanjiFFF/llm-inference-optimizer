@@ -20,9 +20,9 @@ import threading
 import time
 
 if __package__:
-    from .probe import require, sha, unique_fields
+    from .probe import decode_frame, require, sha
 else:
-    from probe import require, sha, unique_fields
+    from probe import decode_frame, require, sha
 
 MIB = 1024 * 1024
 ORIGIN = re.compile(r"http://(127\.0\.0\.1|\[::1\]):([0-9]{1,5})/?")
@@ -99,8 +99,10 @@ def image_info(data):
     raise ValueError("expected_png_or_jpeg")
 
 
-def prepare(args):
-    require(1 <= len(args.image) <= 8, "expected_1_to_8_images")
+def prepare(args, *, rendered=None):
+    """Build one request from ordered files or lazily rendered PDF page bytes."""
+    if rendered is None:
+        require(1 <= len(args.image) <= 8, "expected_1_to_8_images")
     require(1 <= args.limit <= 16384 and 1 <= args.timeout <= 600, "bad_limit_or_timeout")
     require(args.model.strip() and len(args.model) <= 512, "bad_model")
     prompt = args.prompt if args.prompt is not None else read_local(args.prompt_file, 65536).decode("utf-8-sig")
@@ -111,8 +113,12 @@ def prepare(args):
         require(expected, "blank_expected_answer")
     parts, images = [], []
     size = pixels = 0
-    for path in args.image:
-        data = read_local(path, min(8 * MIB, 16 * MIB - size))
+    sources = args.image if rendered is None else rendered
+    for source in sources:
+        require(len(images) < 8, "expected_1_to_8_images")
+        cap = min(8 * MIB, 16 * MIB - size)
+        data = read_local(source, cap) if rendered is None else source
+        require(0 < len(data) <= cap, "empty_or_oversize_file")
         mime, w, h = image_info(data)
         pixels += w * h
         require(0 < w <= 32768 and 0 < h <= 32768 and pixels <= 64000000, "pixel_limit")
@@ -120,6 +126,7 @@ def prepare(args):
         images.append(dict(mime=mime, width=w, height=h, bytes=len(data)))
         url = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
         parts.append(dict(type="image_url", image_url=dict(url=url)))
+    require(images, "expected_1_to_8_images")
     parts.append(dict(type="text", text=prompt))
     req = dict(model=args.model, messages=[dict(role="user", content=parts)],
                temperature=0, n=1, max_tokens=args.limit, stream=True, stream_options=dict(include_usage=True))
@@ -174,9 +181,11 @@ def consume(stream, row, begin, expected, limit, model):
     chunks, identities = [], {}
     final_usage = False
     for frame in frames(stream):
+        received_ms = (time.perf_counter() - begin) * 1000
         if frame.strip() == "[DONE]":
+            row["done_ms"] = received_ms
             break
-        event = json.loads(frame, object_pairs_hook=unique_fields)
+        event = decode_frame(frame)
         require(isinstance(event, dict) and event.get("error") is None, "server_error")
         for k in ("id", "model"):
             v = event.get(k)
@@ -195,7 +204,7 @@ def consume(stream, row, begin, expected, limit, model):
             if text is not None:
                 require(isinstance(text, str) and not row["finish"], "invalid_fragment")
                 if text.strip() and row["first_visible_ms"] is None:
-                    row["first_visible_ms"] = (time.perf_counter() - begin) * 1000
+                    row["first_visible_ms"] = received_ms
                 chunks.append(text)
             reason = choice.get("finish_reason")
             if reason is not None:
@@ -226,7 +235,7 @@ def consume(stream, row, begin, expected, limit, model):
     row["throughput_eligible"] = bool(row["model_matches"] and final_usage)
 
 
-def send(args, body, expected, row):
+def send(args, body, expected, row, *, origin=None):
     # Direct socket to a literal loopback address. No URL handlers, proxy or redirects.
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
     if args.use_key:
@@ -235,6 +244,8 @@ def send(args, body, expected, row):
         headers["Authorization"] = "Bearer " + key
     conn = http.client.HTTPConnection(*endpoint(args.url), timeout=args.timeout)
     begin = time.perf_counter()
+    if origin is not None:
+        row["dispatch_ms"] = (begin - origin) * 1000
     deadline = None
     try:
         conn.connect()

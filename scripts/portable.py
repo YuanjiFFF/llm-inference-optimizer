@@ -19,9 +19,11 @@ SLUG = 'llm-inference-optimizer'
 PLATFORMS = {'claude':'.claude','gemini':'.gemini','opencode':'.opencode','codex':'.agents','agents':'.agents'}
 TOOLS = ('start','inspect_model','environment_info','extensions','check_weights','check_trace','cache_plan','check_routes','gguf_info',
          'split_eval','probe','compare','arrival','service_report','self_check',
-         'engine_map','checkpoint','capacity','timeline','progress','baseline','lab','device_cases','page_probe','office_probe','vision_probe')
+         'engine_map','checkpoint','capacity','timeline','progress','baseline','lab','device_cases','page_probe','office_probe','vision_probe',
+         'profile_trace','autotune','media_report','report')
 TOPICS = ('discovery','porting','numerics','routes','gguf','optimization','transfer','benchmark','holdout',
-          'probe','arrival','service','extensions','cases','public','workflow','ascend','backends','devices','multimodal')
+          'probe','arrival','service','extensions','cases','public','workflow','ascend','backends','devices','multimodal',
+          'profiling','autotune','report')
 
 GUIDE = """# 大模型推理优化 · 通用 Agent 工作指南
 
@@ -79,6 +81,12 @@ start 可用 --hardware 910b3 --features image,pdf 声明实际条件。device-c
 - 用相同客户端和选项跑对照。probe 与 arrival 可用 --require-token-ids 核验已有增量 ID，或用 --return-token-ids 向兼容接口显式请求。查 docs probe 核对输入回传和客户端 TPOT 样本量。没有 ID 就按文本核对。默认拒绝纯空白，只为诊断有效计算量时明确加 --diagnose-whitespace，并标出无效回答。检查自然输出是否全部触顶。
 - 有时限时用 service-report 分开看按时完成和按时答对。没有评分时按时答对数未知，失败仍占全部请求的分母。
 - 登记 holdout 和 regressed 需要冻结清单与本次构建绑定的证明。用 docs holdout 核对防止重用验收数据的范围。
+
+## 用实测决定下一轮
+
+先用 autotune --cpu-lab 跑本地合成权重，观察缓存隔离失败和真实 CPU 计时如何改变决策。autotune --demo 只演示分支。用户项目采用 docs autotune 里的流程。由 Agent 从生效配置和约束生成有界参数表。先核实基线，再用 profile-trace 解析短时间线，设备侧用 device-cases --plan --profile 选择验证项。按 next_trial 执行单项配对实验。使用已审查的隔离适配器时，--runner 可连续执行并保留历史。中断后必须先复核实例与恢复状态。独立验收另做。
+
+图文和 PDF 用 media-report 核对完整流程，默认仅本地准备。用 report 生成中英文离线 HTML，具体参数见 docs profiling、docs multimodal、docs report。
 
 ## 优化步骤
 
@@ -161,7 +169,7 @@ def run_tool(command,args):
         path=root/"scripts"/(command+".py")
         env=dict(os.environ,PYTHONUTF8="1",PYTHONIOENCODING="utf-8")
         env.pop("PYTHONPATH",None)
-        if command not in ("arrival","probe","vision_probe"):
+        if command not in ("arrival","probe","vision_probe","media_report"):
             env.pop("LLM_PROBE_KEY",None)
         return subprocess.run([sys.executable,"-B",str(path),*args],env=env).returncode
 

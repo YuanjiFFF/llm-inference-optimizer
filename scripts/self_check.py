@@ -6,7 +6,8 @@ import sys
 
 CHECKS = ("inspect_model", "environment_info", "extensions", "start", "check_weights",
           "check_trace", "cache_plan", "check_routes", "gguf_info", "split_eval", "probe", "compare", "arrival", "service_report",
-          "engine_map", "checkpoint", "capacity", "timeline", "progress", "baseline", "lab", "device_cases", "page_probe", "office_probe", "vision_probe")
+          "engine_map", "checkpoint", "capacity", "timeline", "progress", "baseline", "lab", "device_cases", "page_probe", "office_probe", "vision_probe",
+          "profile_trace", "autotune", "media_report", "report")
 
 
 def main():

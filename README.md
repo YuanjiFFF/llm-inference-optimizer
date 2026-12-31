@@ -30,6 +30,17 @@ Replay passed 144 checkpoints. All 3 outputs match in reverse order.
 
 Drop `--summary en` for JSON with comparison details and illustrative CPU timings. These results cover the synthetic example only.
 
+## Let measurements choose the next trial
+
+```bash
+python3 inference_agent.py autotune --cpu-lab > cpu-trials.json
+python3 inference_agent.py report cpu-trials.json --out cpu-trials.html
+```
+
+Open `cpu-trials.html` to see **why a configuration was rejected or kept**. The controller rejects stale cache state before timing it. It then measures cache reuse against full recomputation with synthetic weights on your CPU. Each new trial starts from the last accepted configuration. Results vary by machine. Use new filenames when repeating the example.
+
+For a real engine, [define the allowed settings and budget](references/autotune.md). The agent can [read a profiler trace](references/profiling.md), prioritize one change at a time and use an explicitly selected local adapter to run paired trials. It retries mixed results once, rejects regressions and resumes from a private history. You can also supply [raw benchmark records](references/benchmark.md). The adapter handles resource cleanup. Final validation uses independent inputs.
+
 ## Choose a starting point
 
 | What you have | First step | What you get |
@@ -39,6 +50,9 @@ Drop `--summary en` for JSON with comparison details and illustrative CPU timing
 | A server without a project | [Check the target environment](#start-on-a-shared-server) | A way to separate device visibility, live traffic and resource allocation |
 | A benchmark or screenshot | [Review the comparison](references/benchmark.md) | A check of workload, generation length, quality and tail latency |
 | An existing HTTP service | [Check the protocol](references/probe.md) | Requirements for a local streaming test and an alternative for incompatible endpoints |
+| A profiler export | [Analyze JSON, CSV or gzip](references/profiling.md) | Device hotspots, exclusive time and overlap by group |
+| Images or scanned PDFs | [Measure multimodal requests](references/multimodal.md) | Preparation time, first visible response, end-to-end P95 and scoring |
+| Multiple experiment results | [Build an offline report](references/report.md) | Collapsible charts in English or Chinese, without prompts or model names |
 
 ## Use with an agent
 
@@ -91,7 +105,7 @@ The other commands search an offline index. `device` means a model number matche
 | PDF processing gets faster | Check pages, image order, table units and citations. [Time parsing, OCR, vision encoding and generation separately](references/multimodal.md). |
 | A faster kernel wins on one input shape | [Retest neighboring shapes](references/transfer.md), record regressions and keep a fallback. Verify the final choice on [held-out inputs](references/holdout.md). |
 
-Explore **[37 conditional extensions](assets/extensions/)** and **[16 public records from 10 accelerator vendors](references/devices.md)**. The [case index](references/public.md) includes vLLM, SGLang and llama.cpp. Public cases suggest experiments. Report local results separately.
+Explore **[37 conditional extensions](assets/extensions/)** and **[20 public records from 10 accelerator vendors](references/devices.md)**. The [case index](references/public.md) includes vLLM, SGLang and llama.cpp. Public cases suggest experiments. Report local results separately.
 
 ## How many answers arrive on time and are correct?
 
@@ -113,6 +127,10 @@ python3 inference_agent.py check
 python3 inference_agent.py start --demo
 python3 inference_agent.py compare --demo
 python3 inference_agent.py extensions --cases
+python3 inference_agent.py profile-trace --demo
+python3 inference_agent.py device-cases --hardware S4000 --plan --bottleneck attention --summary
+python3 inference_agent.py media-report --demo
+python3 inference_agent.py report --demo --lang en --out example.html
 ```
 
 These run self-checks, illustrate discovery and comparison, and recompute published examples. The [CLI guide](inference_agent.md), most detailed guides and some command outputs are in Chinese.

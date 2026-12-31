@@ -19,6 +19,25 @@
     "checked": "2026-12-30"
   },
   {
+    "id": "ascend-910b3-arrival",
+    "vendor": "华为昇腾",
+    "device": "Ascend 910B3",
+    "aliases": [
+      "910b3",
+      "Atlas 800T A2 910B3"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "vLLM Ascend 社区 issue #12581。环境截图文本列出一张 910B3。Qwen3-32B-W4A4，最大模型长度 4096。随机输入 1024 token，200 条请求，计划每秒 1 条。",
+    "result": "社区作者报告 207.05 秒完成全部 200 条，输入 204800、生成 25600 token。输出 123.64 token/s，平均首字 341.34 ms、P99 首字 700.35 ms，峰值并发 19。",
+    "limits": "原帖未锁定框架构建和逐题质量。采用量化模型，不能直接与 BF16 比较。配置到达率、实际完成率与峰值并发是不同量。",
+    "trial": "在用户指定精度下固定题单和到达时间，核对总输出除以总墙钟。逐档改变到达率，同时看客户端排队、服务端队列及首字时限内完成的数量。",
+    "urls": [
+      "https://github.com/vllm-project/vllm-ascend/issues/12581"
+    ],
+    "checked": "2026-12-31"
+  },
+  {
     "id": "ascend-a3-qwen-vl",
     "vendor": "华为昇腾",
     "device": "Atlas 800 A3",
@@ -56,6 +75,26 @@
       "https://github.com/mlcommons/inference_results_v2.1"
     ],
     "checked": "2026-12-30"
+  },
+  {
+    "id": "br166-glm-support",
+    "vendor": "壁仞",
+    "device": "BR166",
+    "aliases": [
+      "BR-166",
+      "壁砺166"
+    ],
+    "modality": "text",
+    "evidence": "support",
+    "workload": "壁仞发布的 BR166 系列 GLM-5.1 适配说明，提及 BIRENSUPA、vLLM、SGLang 和稀疏注意力。",
+    "result": "厂商披露该系列完成推理接入。另有 BR166 服务器通过 vLLM 插件做文本补全的示例。",
+    "limits": "未给出 BR166C 后缀型号、软件版本、卡数、精度、请求集和可复算吞吐。接入声明不能验证目标机器上的支持情况或性能。",
+    "trial": "核对板卡后缀、SUPA 运行时和实际加载的插件版本。单卡容量允许时先做短文本对齐。MoE 另对照专家路由和跨卡合并，长上下文分段验证缓存。",
+    "urls": [
+      "https://sgc-prod.birentech.com/news/e1igzr4exfdajmlb6g4dcj2h/",
+      "https://www.birentech.com/news/v4g0g610bvnl1pqei4pfd5c0/"
+    ],
+    "checked": "2026-12-31"
   },
   {
     "id": "bi100-vqa",
@@ -153,6 +192,46 @@
       "https://github.com/lx6800/s4000-infra/blob/main/docs/TROUBLESHOOTING.md"
     ],
     "checked": "2026-12-30"
+  },
+  {
+    "id": "s4000-block-size",
+    "vendor": "摩尔线程",
+    "device": "MTT S4000",
+    "aliases": [
+      "S4000",
+      "MTTS4000"
+    ],
+    "modality": "text",
+    "evidence": "report",
+    "workload": "社区 s4000-infra 项目。MTT S4000，MUSA 5.2.0，vLLM 0.29.1.dev0.musa，Qwen3-1.7B，BF16、TP1、FLASH_ATTN，批量 8。",
+    "result": "排障记录中默认块长 16 时报告 11.1 token/s，给出的块长 32 配置报告 401.9 token/s。",
+    "limits": "文中同时列出另一环境开关，未提供该对照的完整逐条输出、逐项消融和原始计时文件。不能归因为单一参数或作为通用默认值。",
+    "trial": "先确认当前后端支持的块长和实际内核，固定其他环境、并发、缓存预算与精度。仅切换块长，对照冷启动、稳定吞吐、回退路径、缓存边界和换序后的输出。",
+    "urls": [
+      "https://github.com/lx6800/s4000-infra/blob/main/docs/TROUBLESHOOTING.md",
+      "https://github.com/lx6800/s4000-infra/blob/main/benchmarks/phase3_vllm_benchmark.py"
+    ],
+    "checked": "2026-12-31"
+  },
+  {
+    "id": "s4000-mla-decode",
+    "vendor": "摩尔线程",
+    "device": "MTT S4000",
+    "aliases": [
+      "S4000",
+      "MTTS4000"
+    ],
+    "modality": "operator",
+    "evidence": "raw",
+    "workload": "社区 s4000-infra 项目以随机 BF16 张量模拟 DeepSeek-V3 的 MLA Decode。批量 1、128 头、潜向量 512、旋转维度 64。单张 MTT S4000。",
+    "result": "4096 个位置时，eager 与定制算子为 1026.6 和 510.3 微秒，最大绝对误差 0.00003。65536 个位置时为 12816.9 和 7642.9 微秒，最大绝对误差 0.00002。",
+    "limits": "参考路径显式转 FP32 计算。两组分别预热 5、10 次，计时 20、30 次。定制核复用预分配工作区。结果未覆盖真实模型输出、请求调度或完整解码循环。",
+    "trial": "仅对已确认使用 MLA 的层复测。统一预热、迭代次数和工作区，比较邻近序列长度和批量的输出误差、有效缓存与每步耗时，再以同精度端到端验证。",
+    "urls": [
+      "https://github.com/lx6800/s4000-infra/blob/main/results/phase8b_mla_and_ssm.json",
+      "https://github.com/lx6800/s4000-infra/blob/main/benchmarks/phase8b_mla_and_ssm.py"
+    ],
+    "checked": "2026-12-31"
   },
   {
     "id": "s5000-prefill",
