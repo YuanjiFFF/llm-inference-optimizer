@@ -332,7 +332,7 @@ def expert_audit(config, blockers):
     return dict(declarations=fields, sparse_execution_verified=False)
 
 
-def implementation_route(info, paths, cfg, facts, env):
+def implementation_route(info, paths, cfg, facts, env, vendor_hint=None):
     """Static roadmap for a new backend. Deliberately no support or readiness inference."""
     outer=info.get("config",{})
     inner=info.get("text_config",{}) or outer
@@ -425,6 +425,11 @@ def implementation_route(info, paths, cfg, facts, env):
     add("scheduler","请求状态","用同一条请求做直调、混批、缩批补位对照，检查有效状态。")
     nodes=env.get("device_nodes",{})
     hw=facts.get("hardware","")
+    hints=env.get("backend_hints",{})
+    if "musa" in hints or vendor_hint=="摩尔线程":
+        add("backend","摩尔线程线索","按 backends 指南核对 MUSA、设备映射和运行镜像。区分常驻显存、请求活动与可分配资源。")
+    if "supa" in hints or vendor_hint=="壁仞":
+        add("backend","壁仞线索","按 backends 指南核对实际卡型、SUPA 与引擎适配版本。同厂其他型号的吞吐不能代替本机测量。")
     if (facts.get("engine")=="vllm-ascend" or hw.startswith(("ascend","910","310p"))
         or nodes.get("ascend") or "torch-npu" in env["packages"] or "vllm-ascend" in env["packages"]
         or any(k.startswith(("ASCEND","NPU_")) for k in env["visible_counts"])):
@@ -595,7 +600,13 @@ def collect(project, settings, ask=False, headers=False):
     context=extension_context(project, cfg, paths, info, hints, links, notes)
     recommendations=extensions.recommend(project,context["matched"],cfg)
     env=environment_info.detect()
-    route=implementation_route(info,paths,cfg,context["matched"],env) if goal in ("port","diagnose","optimize") else None
+    if not paths and goal in ("port","diagnose","optimize","benchmark"):
+        notes.append("若只有服务器，先在目标运行环境执行 environment-info，按 backends 指南核实设备和现有服务。只有端点或日志时可直接复核，无需虚构源码路径。")
+    device_evidence=device_cases.brief(context["matched"].get("hardware"))
+    route=None
+    if goal in ("port","diagnose","optimize"):
+        route=implementation_route(info,paths,cfg,context["matched"],env,
+                                   (device_evidence or {}).get("vendor_hint"))
     found_gguf = "model" in paths and add_gguf(paths["model"], info, notes, headers)
     if headers:
         if "model" in paths and (not found_gguf or any((paths["model"]/name).is_file()
@@ -606,7 +617,7 @@ def collect(project, settings, ask=False, headers=False):
         elif "model" not in paths:
             notes.append("没有唯一可读的模型目录，未检查权重头。")
     return dict(extension_facts=context, extensions=recommendations, implementation=route,
-        device_evidence=device_cases.brief(context["matched"].get("hardware")),
+        device_evidence=device_evidence,
         requested=cfg, selected=selection, config_hints=hints, model_matches=links, candidates={
         k:[p.relative_to(project).as_posix() for p in v[:8]] for k,v in choices.items()},
         static=info, environment=env, questions=questions, notes=notes,
@@ -631,6 +642,11 @@ def self_test(root):
     assert "header_audit" not in r["static"] and not collect(root,{"goal":"port"},headers=True)["static"]["header_audit"]["runtime_verified"]
     with TemporaryDirectory() as test:
         folder=Path(test)
+        for hardware,vendor in (("S4000","摩尔线程"),("BR166C","壁仞")):
+            scan=collect(folder,{"goal":"optimize","hardware":hardware})
+            assert not scan["runtime_verified"] and not scan["selected"]
+            assert any("environment-info" in note for note in scan["notes"])
+            assert any(vendor in c["signal"] for c in scan["implementation"]["checks"])
         (folder/"x.gguf").write_bytes(b"GGUF")
         assert folder in discover(folder)[0]["model"]
         view={}

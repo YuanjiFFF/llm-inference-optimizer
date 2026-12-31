@@ -1,106 +1,122 @@
 # LLM Inference Optimizer
 
-**English** · [简体中文](README.zh-CN.md) · [Try the CPU demo](#try-the-cpu-demo) · [Use with an agent](#use-with-an-agent) · [MIT](LICENSE)
+**English** · [简体中文](README.zh-CN.md) · [CPU demo](#try-the-cpu-demo) · [Agent setup](#use-with-an-agent) · [Shared GPUs](#start-on-a-shared-server) · [MIT](LICENSE)
 
-**Port an unfamiliar model. Trace a wrong answer. Prove the speedup holds under load.**
+**Your new batch size is faster. Which answers changed?**
 
-LLM Inference Optimizer is a portable skill for coding agents and a standalone Python toolkit. Compare engine versions, break down prefill and decode time, and audit benchmark results. When a faster batch changes an answer, replay the same request layer by layer to find the first divergence in your traces.
+LLM Inference Optimizer is an **agent skill and standalone Python CLI** for porting models, debugging inference and testing speedups. Compare vLLM, SGLang or a custom engine on the same inputs. Trace the first difference in a failing request, then measure how many correct answers reach users each second.
 
-[Custom engines](references/porting.md) · [Chinese accelerators](references/devices.md) · [MoE routing](references/routes.md) · [Images and documents](references/multimodal.md) · [Serving under load](references/service.md)
-
-**Try the demo with one Python file. No GPU, model download, API key or third-party packages required.**
-
-## The bug a throughput chart can miss
-
-A request runs correctly on its own. After another request finishes, the scheduler reuses its cache slot. What did the new request inherit?
-
-![At step zero, request C sees 22 KV entries instead of 4. Resetting slot 0 removes 18 entries left by request A.](assets/cache-demo.svg)
-
-In the [included CPU lab](scripts/lab.py), the first mismatch is in `kv_length` at **request C, step 0, layer 0**. Reset the slot on handover and **all 144 sampled checkpoints match**. The three requests also produce the same greedy outputs when run in reverse order. You can reproduce the fault and the fix locally.
+[Custom engines](references/porting.md) · [MoE routing](references/routes.md) · [Chinese accelerators](references/devices.md) · [Images and documents](references/multimodal.md) · [Serving under load](references/service.md)
 
 ## Try the CPU demo
 
-Use Python 3.10 or later. On Windows, replace `python3` with `py -3`. Already have [inference_agent.py](https://raw.githubusercontent.com/YuanjiFFF/llm-inference-optimizer/main/inference_agent.py)? Run just the last line from its directory.
+Python 3.10+ and the standard library are enough. No GPU, model weights or API key required. On Windows use `py -3` in place of `python3`. You can also download [inference_agent.py](inference_agent.py) and run just the last line.
 
 ```bash
 git clone https://github.com/YuanjiFFF/llm-inference-optimizer.git
 cd llm-inference-optimizer
-python3 inference_agent.py lab --demo
+python3 inference_agent.py lab --demo --summary en
 ```
 
-Look for `fault.first.node` → `kv_length`, `repair.replay.failed` → `0` and `repair.reversed_order_equal` → `true`. The lab injects a fault into a tiny synthetic attention model. Its CPU timings illustrate the experiment design only.
+The [lab](scripts/lab.py) injects a bug into a tiny attention model. When request C inherits slot 0, it sees **18 stale entries** left by request A. The first discrepancy appears before C generates a single token.
 
-| Try next | What you get |
-| --- | --- |
-| `python3 inference_agent.py check` | Offline self-checks for the bundled tools |
-| `python3 inference_agent.py start --demo` | A sample project scan with detected settings and open questions |
-| `python3 inference_agent.py compare --demo` | A three-round comparison with per-round variation, token checks and limitations |
+![Request C expects 4 KV entries but gets 22. Resetting slot 0 at handover removes 18 stale entries.](assets/cache-demo.svg)
 
-## Where it helps
+```text
+Synthetic CPU lab · Request C · Step 0 · Layer 0
+kv_length  Expected 4, observed 22, after reset 4
+Replay passed 144 checkpoints. All 3 outputs match in reverse order.
+```
 
-Bring your existing profiler, benchmark harness or serving stack. Use this workflow to decide **what to change, how to test it and when to roll it back**.
+Drop `--summary en` for JSON with comparison details and illustrative CPU timings. These results cover the synthetic example only.
 
-| Your question | What to check | Start here |
+## Choose a starting point
+
+| What you have | First step | What you get |
 | --- | --- | --- |
-| Our engine has no adapter for this model. Where do I start? | Trace registration, map checkpoint tensors to shards, then verify one request against a reference. | [Porting](references/porting.md) · [Source discovery](references/discovery.md) |
-| Why did a larger batch change an answer? | Replay a fixed continuation. Swap request order and slots. Compare KV state, recurrent state and MoE expert choices. | [Numerical checks](references/numerics.md) · [MoE routing](references/routes.md) |
-| Why is the accelerator idle? | Check which backend actually ran. Separate CPU fallback, padding, communication waits and graph compilation. | [Backend checks](references/backends.md) · [Ascend](references/ascend.md) |
-| Did a faster PDF pipeline skip content? | Check page coverage, image order, table units and citations. Time parsing, OCR, vision encoding and generation separately. | [Images, PDF and Office](references/multimodal.md) |
-| Tokens/s went up. Did users benefit? | Replay equal work for engine speed. Measure correct answers per second and P95 latency on natural responses, then test bursts. | [Benchmarking](references/benchmark.md) · [Service validation](references/service.md) |
-
-## An experiment library that remembers failures
-
-The repository includes **37 conditional extensions** and **16 public accelerator records across 10 vendors**. Search examples from vLLM, SGLang and llama.cpp, or look up Ascend, Moore Threads, Cambricon and other accelerators. The records distinguish measured results from compatibility notes and flag vendor-only matches.
-
-A faster kernel at one matrix shape may regress at another. Each project starts from its own baseline. The workflow checks which past findings apply, tests one change at a time and keeps a rollback path. Use [held-out inputs](references/holdout.md) to verify the final choice.
-
-```bash
-python3 inference_agent.py device-cases --hardware 910B3
-python3 inference_agent.py device-cases --modality vl
-python3 inference_agent.py extensions --cases
-```
-
-[Public experiments](references/public.md) · [Hardware index](references/devices.md) · [Choosing an optimization](references/optimization.md) · [Reusing results safely](references/transfer.md)
+| A project and a coding agent | [Connect the agent](#use-with-an-agent) | A plan tied to the code, tests and hardware you can access |
+| A local checkout | [Run a read-only scan](#inspect-a-project) | Candidate model and engine paths, configuration conflicts and missing evidence |
+| A server without a project | [Check the target environment](#start-on-a-shared-server) | A way to separate device visibility, live traffic and resource allocation |
+| A benchmark or screenshot | [Review the comparison](references/benchmark.md) | A check of workload, generation length, quality and tail latency |
+| An existing HTTP service | [Check the protocol](references/probe.md) | Requirements for a local streaming test and an alternative for incompatible endpoints |
 
 ## Use with an agent
 
-Choose one setup. Give a file-aware agent the path to [SKILL.md](SKILL.md) in the full checkout, or preview a project-local installation. Replace `/path/to/project` with the existing **inference project** you want to optimize.
+Point a file-aware agent at [SKILL.md](SKILL.md) in this checkout. To install a project-local copy instead, replace `../my-engine` with your **existing inference project** and preview the destination.
 
 ```bash
-python3 inference_agent.py install --agent claude --project /path/to/project --dry-run
+python3 inference_agent.py install --agent codex --project "../my-engine" --dry-run
 ```
 
-Check the destination, then remove `--dry-run` to install. Choose `claude`, `codex`, `gemini`, `opencode` or `agents`. See [agent setup](references/agents.md) for directory layouts. Try this prompt once the agent can read the workflow.
+Remove `--dry-run` to install `SKILL.md` and `inference_agent.py`. Choose one of `codex`, `claude`, `gemini`, `opencode` or `agents`. The installer refuses to overwrite a previous install. If discovery fails, ask your agent to read `SKILL.md` at the [reported path](references/agents.md).
 
-> Optimize this inference project. Identify the active model, runtime and hardware. Keep the current precision and leave quantization and speculative decoding off. Reproduce the baseline, then try one reversible change at a time. Show me which answers changed, throughput, P95 latency and how to roll back. Ask only about missing details that block the next step.
+**A prompt to try**
 
-The agent can inspect code, implement changes and run tests within its permissions. If you only have logs, ask for a benchmark review. Hardware claims require measurements on the target system.
+> Use llm-inference-optimizer on this project. Identify the active model, runtime and hardware. Keep precision unchanged. Reproduce the baseline, then try one reversible change at a time. Show which answers changed, throughput, P95 latency and how to roll back. Ask only about missing details that block the next step.
 
-## Use the CLI directly
+The agent works within its permissions. The CLI supplies checks and measurements. Applying a patch and confirming results on hardware require access to the target project and runtime.
+
+## Inspect a project
 
 ```bash
-python3 inference_agent.py start --project /path/to/project --goal optimize --no-quantization --no-speculative
+python3 inference_agent.py start --project "../my-engine" --goal optimize --no-quantization --no-speculative
 ```
 
-This scan reads local evidence without importing the target project, changing its code or starting a service. The flags record experiment constraints. Add `--ask` for interactive clarification. Use `--goal port` for a new model or `--goal diagnose` for a regression. The [CLI guide](inference_agent.md) and most in-depth guides are in Chinese, as are some command outputs.
+Use an existing project directory here too. This scan reads files without importing project code, loading weights or starting a server. The two flags record constraints for the experiment. Add `--ask` for interactive prompts.
+
+- Check `selected` against the deployed model and engine. Look in `notes` for conflicts.
+- Use `implementation.sites` when available to find candidate source files and line numbers. Confirm the live execution path before editing.
+- Resolve `questions` from project evidence first. A static scan leaves `runtime_verified` false.
+
+## Start on a shared server
+
+Run these commands **on the target host or in the intended container** using the standalone file. The CLI only sees its own environment.
+
+```bash
+python3 inference_agent.py environment-info
+python3 inference_agent.py device-cases --hardware S4000 --summary
+python3 inference_agent.py device-cases --hardware BR166C --summary
+```
+
+The first command inspects local runtime hints. It does not connect over SSH or check live traffic. Compare memory ownership, changes in request counters and the device allocation separately. Idle counters alone cannot establish exclusive access. See the [shared-device checklist](references/backends.md).
+
+The other commands search an offline index. `device` means a model number matched, while `vendor_only` points to a different card from the same vendor. Check `entries` and the source limitations before planning a test.
+
+## What makes an optimization worth keeping?
+
+| Observation | What to verify before keeping the change |
+| --- | --- |
+| Bigger batches raise throughput | Replay a fixed continuation, swap slots and check KV state, recurrent state and [expert choices](references/routes.md). [Find the first mismatch](references/numerics.md). |
+| A new engine version produces more tokens/s | [Replay equal work](references/benchmark.md) for speed. With natural stopping, compare correct answers per second, truncations and P95 latency. |
+| PDF processing gets faster | Check pages, image order, table units and citations. [Time parsing, OCR, vision encoding and generation separately](references/multimodal.md). |
+| A faster kernel wins on one input shape | [Retest neighboring shapes](references/transfer.md), record regressions and keep a fallback. Verify the final choice on [held-out inputs](references/holdout.md). |
+
+Explore **[37 conditional extensions](assets/extensions/)** and **[16 public records from 10 accelerator vendors](references/devices.md)**. The [case index](references/public.md) includes vLLM, SGLang and llama.cpp. Public cases suggest experiments. Report local results separately.
 
 <details>
-<summary><strong>Optional dependencies and data handling</strong></summary>
+<summary><strong>More offline commands and optional dependencies</strong></summary>
 
-The offline demo and basic scans use the Python standard library. Text HTTP collection uses `aiohttp`. Image inspection uses `Pillow`, PDF inspection uses `PyMuPDF` and OCR requires local Tesseract language packs. Install only what your task needs.
+```bash
+python3 inference_agent.py check
+python3 inference_agent.py start --demo
+python3 inference_agent.py compare --demo
+python3 inference_agent.py extensions --cases
+```
 
-The vision probe prepares a request locally by default. Adding `--send` sends the original image to a loopback service. Verify the destination and your testing budget before running live probes. Keep credentials, weights, raw prompts, documents and private traces out of public issues and commits.
+These run self-checks, illustrate discovery and comparison, and recompute published examples. The [CLI guide](inference_agent.md), most detailed guides and some command outputs are in Chinese.
+
+Text HTTP collection uses `aiohttp`. Image and PDF checks use `Pillow` and `PyMuPDF` respectively. OCR needs Tesseract with local language packs. The vision probe prepares requests locally by default. `--send` sends the original image to a loopback service. Verify the destination before using it.
 
 </details>
 
 ## Contribute a case
 
-A reproducible regression is as useful as a speedup. [Open an issue](https://github.com/YuanjiFFF/llm-inference-optimizer/issues) or submit an [extension](references/extensions.md) with the model revision, runtime, hardware, precision, workload, baseline, changed behavior and rollback condition. Include a case where the advice should **not** apply.
+A reproducible slowdown is as useful as a speedup. [Open an issue](https://github.com/YuanjiFFF/llm-inference-optimizer/issues) or [add an extension](references/extensions.md). Include versions, hardware, precision, workload, baseline, observed change and a rollback condition. Remove credentials, internal addresses, raw prompts and private traces.
 
 <details>
-<summary><strong>Validate sources and rebuild the standalone CLI</strong></summary>
+<summary><strong>Check the distribution and rebuild the standalone file</strong></summary>
 
-Edit [scripts](scripts/), [guides](references/) or [extensions](assets/extensions/) first. Run these commands from the repository root with fresh output filenames. Review the generated files before replacing the distributed copies.
+Edit [scripts](scripts/), [guides](references/) or [extensions](assets/extensions/) first. Use fresh output filenames, review the generated files and update the distributed copies before running the final check.
 
 ```bash
 python3 -B scripts/self_check.py
@@ -110,8 +126,10 @@ python3 -B rebuilt.py check
 python3 -B rebuilt.py guide > rebuilt.md
 ```
 
+```bash
+python3 -B tests/test_distribution.py
+```
+
 </details>
 
-## License
-
-[MIT](LICENSE) © 2026 YuanjiFFF
+[MIT License](LICENSE) © 2026 YuanjiFFF

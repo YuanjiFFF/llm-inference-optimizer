@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # inference-agent-cli: built-in diagnostics
 """Portable inference utilities for any agent with local Python 3.10+.
-Run 'guide' for the workflow, 'check' to test offline or 'start --project . --goal optimize'.
+Try 'lab --demo --summary en' (or 'zh'), 'check' or 'start --project . --goal optimize'.
+Run 'guide' for the workflow and 'environment-info' on the target host for local hints.
 No host application, provider SDK, network connection or account required for offline tools.
 """
 import argparse
@@ -59,7 +60,9 @@ extensions --cases 离线复算公开报告的成对数据。用 docs public 查
 
 设备与运行时不明确时查看 docs backends。昇腾专项用 docs ascend。capacity --template 可生成每卡容量估算模板，timeline --trace trace.json 复核短时间线的重合区间。compare --demo-bracket 展示如何识别前后基线的波动。多轮实验通过 progress --run trial01 查看下一步，实际记录命令见 docs workflow。不同任务使用不同标识。执行者负责核实证据与恢复环境。
 
-lab --demo 在本地 CPU 运行一个小型合成例子，含缓存错误定位、修复路径验证与计时。没有加速卡也能验证流程。不可作为真实模型的性能报告。
+只有远程服务器、没有项目时，在获准访问的目标环境运行 environment-info，按 docs backends 核对实际设备、服务归属与可用资源。显存占用、请求活动和可分配资源要分别核实。没有源码时不要把工具目录当成待测项目。
+
+lab --demo --summary zh 复现缓存错误并给出简短结果，英文用 en。去掉 --summary zh 可读取完整 JSON 与示例计时。合成实验只能验证流程。
 
 ## 图片与文档
 
@@ -105,23 +108,42 @@ def install(args):
     parser.add_argument("--project",type=Path,default=Path.cwd())
     parser.add_argument("--dry-run",action="store_true")
     opts=parser.parse_args(args)
-    root=opts.project.resolve(strict=True)
+    try:
+        root=opts.project.expanduser().resolve(strict=True)
+    except (OSError,RuntimeError):
+        parser.error("Cannot open --project. 请将 --project 换成实际存在且可访问的项目目录。")
     if not root.is_dir():
-        parser.error("需要一个已存在的项目目录")
+        parser.error("--project must be a directory. 请指定项目目录。")
     dest=root/PLATFORMS[opts.agent]/"skills"/SLUG
     for part in (dest.parent.parent,dest.parent,dest):
         if part.is_symlink() or not part.resolve().is_relative_to(root):
-            parser.error("拒绝通过链接写入项目入口")
+            parser.error("Refusing a linked installation path. 请使用无符号链接的项目入口。")
+        if part.exists() and not part.is_dir():
+            parser.error("A file blocks the installation path. 安装路径与已有文件冲突。")
     if dest.exists():
-        parser.error("已有同名目录，未覆盖")
+        parser.error("Already installed or directory exists. 已有同名目录，未覆盖。")
     if not opts.dry_run:
         # Only these two files in a new directory. No project configuration is changed.
-        source=Path(__file__).read_bytes()
-        dest.mkdir(parents=True,exist_ok=False)
-        with (dest/PROGRAM).open("xb") as f:
-            f.write(source)
-        with (dest/"SKILL.md").open("x",encoding="utf-8",newline="\n") as f:
-            f.write(adapter())
+        try:
+            source=Path(__file__).read_bytes()
+            dest.mkdir(parents=True,exist_ok=False)
+        except OSError:
+            parser.error("Cannot create the adapter. 请检查安装目录与写入权限。")
+        created=[]
+        try:
+            for file,content in ((dest/PROGRAM,source),(dest/"SKILL.md",adapter().encode("utf-8"))):
+                with file.open("xb") as f:
+                    created.append(file)
+                    f.write(content)
+        except OSError:
+            # Only remove files that this invocation created, never a pre-existing entry.
+            try:
+                for file in created:
+                    file.unlink(missing_ok=True)
+                dest.rmdir()
+            except OSError:
+                parser.error("Incomplete install. 写入失败，请检查项目中的残留文件。")
+            parser.error("Install failed. 请检查可用空间和项目目录权限。")
     print(json.dumps(dict(directory=str(dest),files=["SKILL.md",PROGRAM],written=not opts.dry_run),ensure_ascii=False))
     return 0
 
@@ -509,7 +531,7 @@ CONTENT = {
     '    return dict(declarations=fields, sparse_execution_verified=False)\n'
     '\n'
     '\n'
-    'def implementation_route(info, paths, cfg, facts, env):\n'
+    'def implementation_route(info, paths, cfg, facts, env, vendor_hint=None):\n'
     '    """Static roadmap for a new backend. Deliberately no support or readiness inference."""\n'
     '    outer=info.get("config",{})\n'
     '    inner=info.get("text_config",{}) or outer\n'
@@ -602,6 +624,11 @@ CONTENT = {
     '    add("scheduler","请求状态","用同一条请求做直调、混批、缩批补位对照，检查有效状态。")\n'
     '    nodes=env.get("device_nodes",{})\n'
     '    hw=facts.get("hardware","")\n'
+    '    hints=env.get("backend_hints",{})\n'
+    '    if "musa" in hints or vendor_hint=="摩尔线程":\n'
+    '        add("backend","摩尔线程线索","按 backends 指南核对 MUSA、设备映射和运行镜像。区分常驻显存、请求活动与可分配资源。")\n'
+    '    if "supa" in hints or vendor_hint=="壁仞":\n'
+    '        add("backend","壁仞线索","按 backends 指南核对实际卡型、SUPA 与引擎适配版本。同厂其他型号的吞吐不能代替本机测量。")\n'
     '    if (facts.get("engine")=="vllm-ascend" or hw.startswith(("ascend","910","310p"))\n'
     '        or nodes.get("ascend") or "torch-npu" in env["packages"] or "vllm-ascend" in env["packages"]\n'
     '        or any(k.startswith(("ASCEND","NPU_")) for k in env["visible_counts"])):\n'
@@ -772,7 +799,13 @@ CONTENT = {
     '    context=extension_context(project, cfg, paths, info, hints, links, notes)\n'
     '    recommendations=extensions.recommend(project,context["matched"],cfg)\n'
     '    env=environment_info.detect()\n'
-    '    route=implementation_route(info,paths,cfg,context["matched"],env) if goal in ("port","diagnose","optimize") else None\n'
+    '    if not paths and goal in ("port","diagnose","optimize","benchmark"):\n'
+    '        notes.append("若只有服务器，先在目标运行环境执行 environment-info，按 backends 指南核实设备和现有服务。只有端点或日志时可直接复核，无需虚构源码路径。")\n'
+    '    device_evidence=device_cases.brief(context["matched"].get("hardware"))\n'
+    '    route=None\n'
+    '    if goal in ("port","diagnose","optimize"):\n'
+    '        route=implementation_route(info,paths,cfg,context["matched"],env,\n'
+    '                                   (device_evidence or {}).get("vendor_hint"))\n'
     '    found_gguf = "model" in paths and add_gguf(paths["model"], info, notes, headers)\n'
     '    if headers:\n'
     '        if "model" in paths and (not found_gguf or any((paths["model"]/name).is_file()\n'
@@ -783,7 +816,7 @@ CONTENT = {
     '        elif "model" not in paths:\n'
     '            notes.append("没有唯一可读的模型目录，未检查权重头。")\n'
     '    return dict(extension_facts=context, extensions=recommendations, implementation=route,\n'
-    '        device_evidence=device_cases.brief(context["matched"].get("hardware")),\n'
+    '        device_evidence=device_evidence,\n'
     '        requested=cfg, selected=selection, config_hints=hints, model_matches=links, candidates={\n'
     '        k:[p.relative_to(project).as_posix() for p in v[:8]] for k,v in choices.items()},\n'
     '        static=info, environment=env, questions=questions, notes=notes,\n'
@@ -808,6 +841,11 @@ CONTENT = {
     '    assert "header_audit" not in r["static"] and not collect(root,{"goal":"port"},headers=True)["static"]["header_audit"]["runtime_verified"]\n'
     '    with TemporaryDirectory() as test:\n'
     '        folder=Path(test)\n'
+    '        for hardware,vendor in (("S4000","摩尔线程"),("BR166C","壁仞")):\n'
+    '            scan=collect(folder,{"goal":"optimize","hardware":hardware})\n'
+    '            assert not scan["runtime_verified"] and not scan["selected"]\n'
+    '            assert any("environment-info" in note for note in scan["notes"])\n'
+    '            assert any(vendor in c["signal"] for c in scan["implementation"]["checks"])\n'
     '        (folder/"x.gguf").write_bytes(b"GGUF")\n'
     '        assert folder in discover(folder)[0]["model"]\n'
     '        view={}\n'
@@ -1581,12 +1619,17 @@ CONTENT = {
     '        except Exception:\n'
     '            continue  # Missing or unreadable metadata is not a runtime failure.\n'
     '    nodes = _node_counts()\n'
-    '    return {"evidence": "hints_only", "runtime_verified": False, "os": sys.platform,\n'
+    '    return {"evidence": "hints_only", "scope": "current_process_environment",\n'
+    '            "runtime_verified": False, "device_availability": "not_checked", "os": sys.platform,\n'
     '            "python": ".".join(map(str, sys.version_info[:3])), "packages": packages,\n'
     '            "device_nodes": nodes, "backend_hints":backend_clues(packages,nodes), **_visibility(os.environ, nodes)}\n'
     '\n'
     '\n'
     'def _test():\n'
+    '    info = detect()\n'
+    '    if (info["device_availability"] != "not_checked" or info["runtime_verified"]\n'
+    '            or info["scope"] != "current_process_environment"):\n'
+    '        raise RuntimeError("environment scope check failed")\n'
     '    env = {"CUDA_VISIBLE_DEVICES": "GPU-abc123", "NVIDIA_VISIBLE_DEVICES": "0,1",\n'
     '           "ASCEND_RT_VISIBLE_DEVICES": "4,5", "UNRELATED": "never_print"}\n'
     '    result = _visibility(env, {"ascend": 1, "nvidia": 2})\n'
@@ -7429,6 +7472,15 @@ CONTENT = {
     '    problem = check_trace.compare(ref,faulty)\n'
     '    first = problem["first"]\n'
     '    require(first and (first["id"],first["step"],first["node"])==("C",0,"kv_length"),"fault_location")\n'
+    '    # Read the same logical checkpoint on all three paths, independent of trace order.\n'
+    '    def length_at_fault(trace):\n'
+    '        for line in trace:\n'
+    '            row = json.loads(line)\n'
+    '            if all(row[k] == first[k] for k in ("id","step","layer","node")):\n'
+    '                return row["values"][0]\n'
+    '        raise ValueError("missing_fault_checkpoint")\n'
+    '    lengths = {k:length_at_fault(trace) for k,trace in\n'
+    '               (("expected",ref), ("observed",faulty), ("after_reset",fixed))}\n'
     '    repair = check_trace.compare(ref,fixed)\n'
     '    require(not repair["failed"],"state_replay")\n'
     '    expected = run(w,"reference")\n'
@@ -7443,7 +7495,8 @@ CONTENT = {
     '        times.append(elapsed)\n'
     '    a,b,c = times\n'
     '    return dict(synthetic=True, scope="单头因果注意力，合成 F32 权重，Python 浮点计算。仅测本机 CPU，不代表真实服务或加速卡性能。",\n'
-    '                discovery=discovery, checkpoint=audit, fault=dict(injected="slot_0_not_reset",first=first),\n'
+    '                discovery=discovery, checkpoint=audit,\n'
+    '                fault=dict(injected="slot_0_not_reset",first=first,kv_entries=lengths),\n'
     '                repair=dict(action="reset_on_slot_handover",requests=len(JOBS),greedy_tokens=len(JOBS)*STEPS,\n'
     '                            reversed_order_equal=True, replay=repair),\n'
     '                timing=dict(order=["full_prefix","cached","full_prefix"],ms_per_workload=times,\n'
@@ -7452,19 +7505,41 @@ CONTENT = {
     '                            limits="每轮计全部请求及提示处理，不含磁盘和追踪。单次 A-B-A 仅演示计时，未判定稳定收益。"))\n'
     '\n'
     '\n'
+    'def summary(result, language):\n'
+    '    first = result["fault"]["first"]\n'
+    '    lengths = result["fault"]["kv_entries"]\n'
+    '    repair = result["repair"]\n'
+    '    replay = repair["replay"]\n'
+    '    if language == "zh":\n'
+    '        return (f"CPU 合成实验 · 请求 {first[\'id\']} · 第 {first[\'step\']} 步 · 第 {first[\'layer\']} 层\\n"\n'
+    '                f"{first[\'node\']}  预期 {lengths[\'expected\']}，实际 {lengths[\'observed\']}，重置后 {lengths[\'after_reset\']}\\n"\n'
+    '                f"重放通过 {replay[\'checkpoints\']} 个检查点，{repair[\'requests\']} 条请求换序后输出一致")\n'
+    '    return (f"Synthetic CPU lab · Request {first[\'id\']} · Step {first[\'step\']} · Layer {first[\'layer\']}\\n"\n'
+    '            f"{first[\'node\']}  Expected {lengths[\'expected\']}, observed {lengths[\'observed\']}, after reset {lengths[\'after_reset\']}\\n"\n'
+    '            f"Replay passed {replay[\'checkpoints\']} checkpoints. All {repair[\'requests\']} outputs match in reverse order.")\n'
+    '\n'
+    '\n'
     'def main():\n'
     '    p = argparse.ArgumentParser(description=__doc__)\n'
     '    action = p.add_mutually_exclusive_group(required=True)\n'
     '    action.add_argument("--demo",action="store_true")\n'
     '    action.add_argument("--self-test",action="store_true")\n'
+    '    p.add_argument("--summary",choices=("en","zh"),help="show a short demo result instead of JSON")\n'
     '    args = p.parse_args()\n'
+    '    if args.summary and not args.demo:\n'
+    '        p.error("--summary requires --demo")\n'
     '    try:\n'
     '        result = demo()\n'
     '    except (ValueError, KeyError, RuntimeError, OSError, TypeError, IndexError):\n'
     '        print(json.dumps(dict(synthetic=True, error="lab_failed")))\n'
     '        return 1\n'
     '    if args.self_test:\n'
+    '        require(result["fault"]["kv_entries"] == dict(expected=4,observed=22,after_reset=4),"kv_entries")\n'
+    '        require(all("144" in summary(result,lang) for lang in ("en","zh")),"summary")\n'
     '        result = dict(self_test="pass",synthetic=True,device="cpu")\n'
+    '    elif args.summary:\n'
+    '        print(summary(result,args.summary))\n'
+    '        return 0\n'
     '    print(json.dumps(result,ensure_ascii=False,allow_nan=False,indent=2))\n'
     '    return 0\n'
     '\n'
@@ -7487,11 +7562,23 @@ CONTENT = {
     'FAMILIES={"ascend":"华为昇腾","huawei":"华为昇腾","昇腾":"华为昇腾","mlu":"寒武纪","cambricon":"寒武纪",\n'
     '          "iluvatar":"天数智芯","dcu":"海光","hygon":"海光","enflame":"燧原","ppu":"平头哥",\n'
     '          "xpu":"昆仑芯","kunlunxin":"昆仑芯","metax":"沐曦","musa":"摩尔线程","mtt":"摩尔线程",\n'
-    '          "supa":"壁仞","biren":"壁仞"}\n'
-    'RELATED={"910b":"华为昇腾","ascend910b":"华为昇腾","br166":"壁仞","br106":"壁仞","c500":"沐曦"}\n'
+    '          "supa":"壁仞","biren":"壁仞","moorethreads":"摩尔线程"}\n'
+    'RELATED={"910b":"华为昇腾","ascend910b":"华为昇腾","br166":"壁仞","br106":"壁仞","c500":"沐曦",\n'
+    '         "br166c":"壁仞","166c":"壁仞","biren166c":"壁仞","birenbr166c":"壁仞",\n'
+    '         "壁仞166c":"壁仞","壁仞br166c":"壁仞"}\n'
     '\n'
     'def norm(s):\n'
     '    return re.sub(r"[\\s._-]","",s.casefold())\n'
+    '\n'
+    'def device_names(record):\n'
+    '    """Accept a known device name with an optional matching vendor prefix."""\n'
+    '    vendor=record["vendor"]\n'
+    '    prefixes={norm(vendor),*(alias for alias,name in FAMILIES.items() if name==vendor)}\n'
+    '    for name in [record["device"],*record["aliases"]]:\n'
+    '        full=norm(name)\n'
+    '        yield full\n'
+    '        for prefix in prefixes:\n'
+    '            yield prefix+full\n'
     '\n'
     'def records():\n'
     '    data=json.loads(FILE.read_text(encoding="utf8"))\n'
@@ -7518,7 +7605,7 @@ CONTENT = {
     '    data=records()\n'
     '    scope="all"\n'
     '    if q:\n'
-    '        exact=[r for r in data if q in {norm(x) for x in [r["device"]]+r["aliases"]}]\n'
+    '        exact=[r for r in data if q in device_names(r)]\n'
     '        if exact:\n'
     '            scope="device"\n'
     '            data=exact\n'
@@ -7535,6 +7622,8 @@ CONTENT = {
     '    if not hardware:\n'
     '        return None\n'
     '    r=lookup(hardware)\n'
+    '    vendors={d["vendor"] for d in r["entries"]}\n'
+    '    r["vendor_hint"]=next(iter(vendors)) if len(vendors)==1 else None\n'
     '    r["entries"]=[{k:d[k] for k in ("id","device","modality","evidence")} for d in r["entries"]]\n'
     '    return r\n'
     '\n'
@@ -7552,6 +7641,13 @@ CONTENT = {
     '        assert lookup("910b")["scope"]=="vendor_only" and not lookup("BR166","vl")["entries"]\n'
     '        assert lookup("P800","ocr")["entries"][0]["evidence"]=="support" and not lookup("undefined")["entries"]\n'
     '        assert lookup("mlu370_x8","vl")["entries"] and not lookup("S4000","vl")["entries"]\n'
+    '        for name in ("摩尔线程 S4000","Moore Threads S4000","MTT-S4000"):\n'
+    '            assert lookup(name)==lookup("S4000")\n'
+    '        for name in ("BR166C","壁仞 166C","Biren BR-166C"):\n'
+    '            hit=lookup(name)\n'
+    '            assert hit["scope"]=="vendor_only" and not hit["verified_on_target"]\n'
+    '            assert all(r["vendor"]=="壁仞" for r in hit["entries"])\n'
+    '        assert lookup("Biren S4000")["scope"]=="unmatched"\n'
     '        print(json.dumps(dict(self_test="pass",evidence_records=len(records()))))\n'
     '        return\n'
     '    result=lookup(a.hardware,a.modality,a.evidence,a.id)\n'
@@ -9607,6 +9703,26 @@ CONTENT = {
     '\n'
     '按型号和输入类型查询国产卡实验 (`docs devices`)。同厂商的其他型号只可参考方法。图像模型另查文档与图片 (`docs multimodal`)。\n'
     '\n'
+    '## 只有一台服务器时\n'
+    '\n'
+    '先区分运行 Agent 的电脑、目标主机和服务容器。在获准使用的目标环境执行下面的命令。若目标机器没有本工具，可先复核已获准查看的环境和监控摘要。\n'
+    '\n'
+    '```bash\n'
+    'python3 inference_agent.py environment-info\n'
+    '```\n'
+    '\n'
+    '命令只读当前 Python 环境可见的软件包、部分设备节点和可见性设置。它不连接远程主机，不请求服务，不测流量。输出中的 `device_availability=not_checked` 表示尚未核实可用性。缺少节点或插件时，先查设备映射、账号权限及容器环境，不能据此断定没有卡。\n'
+    '\n'
+    '| 分开核实 | 看什么 | 容易误判的地方 |\n'
+    '| --- | --- | --- |\n'
+    '| 显存与资源归属 | 对齐卡号、进程、容器及调度分配，记录可用显存和采样窗口 | 模型权重和预留缓存可长期驻留。进程数也不一定等于服务数 |\n'
+    '| 推理活动 | 优先读取已有监控，按实例核对运行、排队、完成请求数及输入输出 token 增量 | 健康检查、模型列表和监控查询单独计数。计数器重置、实例重启或采样缺口会影响结论 |\n'
+    '| 可用范围 | 核对已分配设备、可用时段、共享约束和回退安排 | 即使观察时段内未见推理请求，也不能据此停止服务或认定可以独占 |\n'
+    '\n'
+    '只有历史流量时标明统计窗口和覆盖的接口。只保留脱敏汇总，不采集请求正文或密钥。对有明确使用范围的空闲资源，先验证最小请求，再逐级扩大负载。资源不足时，先做离线对照、准备样本和回退步骤。只在缺失的资源安排阻塞实测时向用户确认。不要对未纳入测试的服务发流量。\n'
+    '\n'
+    '若准备复用已有服务，先核对实际模型版本、推测解码、上下文上限、批量、前缀缓存和运行镜像。两套服务即使用同一份权重，也要解释配置差异再比较。客户端并发与实际执行批量分开记录。\n'
+    '\n'
     '## 先确认实际执行路径\n'
     '\n'
     '包名与可见设备只用于缩小范围。按“目标进程加载的设备插件 → 实际分配的逻辑卡与物理卡 → 小请求的设备时间线”核实。没有相应插件的原生引擎，沿动态库、运行时初始化、流、内存管理、集合通信和算子分派定位。不得把 CUDA 兼容接口或 HIP 字样独立作为厂商证据。\n'
@@ -9657,12 +9773,14 @@ CONTENT = {
     '```bash\n'
     'python3 inference_agent.py device-cases --summary\n'
     'python3 inference_agent.py device-cases --hardware 910B3\n'
+    'python3 inference_agent.py device-cases --hardware "摩尔线程 S4000" --summary\n'
+    'python3 inference_agent.py device-cases --hardware BR166C --summary\n'
     'python3 inference_agent.py device-cases --modality vl\n'
     'python3 inference_agent.py device-cases --modality ocr\n'
     'python3 inference_agent.py device-cases --id s4000-ngram\n'
     '```\n'
     '\n'
-    '`scope=device` 只说明型号命中。`vendor_only` 表示只有同厂资料，例如查询 910B 时不能把 910B3 数据冒充本机成绩，查 BR166 时不可用 BR104 的分类吞吐作答。未命中时回到新后端检查 (`docs backends`)。多款硬件同时出现时，按实际执行进程和设备轨迹分别定位。启动参数只接收无空格的英文型号或型号别名，中文厂商名用查询工具。\n'
+    '`scope=device` 只说明型号命中。加筛选条件后还要检查 `entries` 是否为空。`vendor_only` 表示只有同厂资料，例如查询 910B 时不能把 910B3 数据冒充本机成绩，查 BR166C 时不可用 BR104 的分类吞吐作答。未命中时回到新后端检查 (`docs backends`)。多款硬件同时出现时，按实际执行进程和设备轨迹分别定位。启动参数只接收无空格的英文型号或型号别名，中文厂商名用查询工具。\n'
     '\n'
     '| 设备 | 推荐查的证据 | 在目标服务先做什么 |\n'
     '|---|---|---|\n'

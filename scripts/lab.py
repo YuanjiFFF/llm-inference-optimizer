@@ -139,6 +139,15 @@ def demo():
     problem = check_trace.compare(ref,faulty)
     first = problem["first"]
     require(first and (first["id"],first["step"],first["node"])==("C",0,"kv_length"),"fault_location")
+    # Read the same logical checkpoint on all three paths, independent of trace order.
+    def length_at_fault(trace):
+        for line in trace:
+            row = json.loads(line)
+            if all(row[k] == first[k] for k in ("id","step","layer","node")):
+                return row["values"][0]
+        raise ValueError("missing_fault_checkpoint")
+    lengths = {k:length_at_fault(trace) for k,trace in
+               (("expected",ref), ("observed",faulty), ("after_reset",fixed))}
     repair = check_trace.compare(ref,fixed)
     require(not repair["failed"],"state_replay")
     expected = run(w,"reference")
@@ -153,7 +162,8 @@ def demo():
         times.append(elapsed)
     a,b,c = times
     return dict(synthetic=True, scope="单头因果注意力，合成 F32 权重，Python 浮点计算。仅测本机 CPU，不代表真实服务或加速卡性能。",
-                discovery=discovery, checkpoint=audit, fault=dict(injected="slot_0_not_reset",first=first),
+                discovery=discovery, checkpoint=audit,
+                fault=dict(injected="slot_0_not_reset",first=first,kv_entries=lengths),
                 repair=dict(action="reset_on_slot_handover",requests=len(JOBS),greedy_tokens=len(JOBS)*STEPS,
                             reversed_order_equal=True, replay=repair),
                 timing=dict(order=["full_prefix","cached","full_prefix"],ms_per_workload=times,
@@ -162,19 +172,41 @@ def demo():
                             limits="每轮计全部请求及提示处理，不含磁盘和追踪。单次 A-B-A 仅演示计时，未判定稳定收益。"))
 
 
+def summary(result, language):
+    first = result["fault"]["first"]
+    lengths = result["fault"]["kv_entries"]
+    repair = result["repair"]
+    replay = repair["replay"]
+    if language == "zh":
+        return (f"CPU 合成实验 · 请求 {first['id']} · 第 {first['step']} 步 · 第 {first['layer']} 层\n"
+                f"{first['node']}  预期 {lengths['expected']}，实际 {lengths['observed']}，重置后 {lengths['after_reset']}\n"
+                f"重放通过 {replay['checkpoints']} 个检查点，{repair['requests']} 条请求换序后输出一致")
+    return (f"Synthetic CPU lab · Request {first['id']} · Step {first['step']} · Layer {first['layer']}\n"
+            f"{first['node']}  Expected {lengths['expected']}, observed {lengths['observed']}, after reset {lengths['after_reset']}\n"
+            f"Replay passed {replay['checkpoints']} checkpoints. All {repair['requests']} outputs match in reverse order.")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     action = p.add_mutually_exclusive_group(required=True)
     action.add_argument("--demo",action="store_true")
     action.add_argument("--self-test",action="store_true")
+    p.add_argument("--summary",choices=("en","zh"),help="show a short demo result instead of JSON")
     args = p.parse_args()
+    if args.summary and not args.demo:
+        p.error("--summary requires --demo")
     try:
         result = demo()
     except (ValueError, KeyError, RuntimeError, OSError, TypeError, IndexError):
         print(json.dumps(dict(synthetic=True, error="lab_failed")))
         return 1
     if args.self_test:
+        require(result["fault"]["kv_entries"] == dict(expected=4,observed=22,after_reset=4),"kv_entries")
+        require(all("144" in summary(result,lang) for lang in ("en","zh")),"summary")
         result = dict(self_test="pass",synthetic=True,device="cpu")
+    elif args.summary:
+        print(summary(result,args.summary))
+        return 0
     print(json.dumps(result,ensure_ascii=False,allow_nan=False,indent=2))
     return 0
 

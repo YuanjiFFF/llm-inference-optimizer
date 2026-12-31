@@ -1,106 +1,122 @@
 # LLM Inference Optimizer
 
-[English](README.md) · **简体中文** · [跑一次 CPU 演示](#跑一次-cpu-演示) · [交给 Agent](#交给-agent) · [MIT 许可证](LICENSE)
+[English](README.md) · **简体中文** · [CPU 演示](#试跑-cpu-演示) · [接入 Agent](#接入-agent) · [共享服务器](#从共享服务器开始) · [MIT 许可证](LICENSE)
 
-**把陌生模型接进自研框架，查清并发错答，再验证提速能否经得住真实流量。**
+**吞吐提高了，原来答对的题还能答对吗？**
 
-LLM Inference Optimizer 是一套可跨编程 Agent 使用的推理优化 Skill，也是一组能独立运行的 Python 工具。它能帮你对比框架版本、分析 Prefill 和 Decode 耗时、复核压测数据。遇到「吞吐涨了，答案却变了」，还可以沿着同一条请求逐层回放，找出最早出现差异的计算步骤。
+LLM Inference Optimizer 是一套适用于多种编程 Agent 的 **推理优化 Skill**，也提供独立的 **Python 命令行工具**。你可以用它把陌生模型接入自研框架，用同一批输入对比 vLLM 和 SGLang。遇到错答时，沿着请求逐层找出最早的计算差异。评估提速时，同时衡量每秒答对数和用户等待时间。
 
-[自研框架适配](references/porting.md) · [国产加速卡](references/devices.md) · [MoE 路由](references/routes.md) · [图文与文档](references/multimodal.md) · [服务验收](references/service.md)
+[自研框架适配](references/porting.md) · [MoE 路由](references/routes.md) · [国产加速卡](references/devices.md) · [图文与文档](references/multimodal.md) · [服务验收](references/service.md)
 
-**一个 Python 文件就能跑演示。无需显卡、模型下载、API 密钥或第三方 Python 包。**
+## 试跑 CPU 演示
 
-## 吞吐曲线看不出的缓存错误
-
-一条请求单独运行时回答正确。上一条请求结束后，调度器把空出来的缓存槽位分给它。这时，槽位里还留着什么？
-
-![请求 C 在第 0 步应当只有 4 个 KV 缓存位置，实际却有 22 个。重置槽位后清除了请求 A 残留的 18 个位置。](assets/cache-demo.zh-CN.svg)
-
-在[随仓库提供的 CPU 实验](scripts/lab.py)中，第一次差异出现在**请求 C 的第 0 步、第 0 层**，异常字段是 `kv_length`。交接时重置槽位后，**144 个采样检查点全部与参考结果一致**。把三条请求倒过来跑，逐条贪婪生成的结果也保持一致。你可以在自己电脑上复现这个错误并验证修复。
-
-## 跑一次 CPU 演示
-
-需要 Python 3.10 或更高版本。Windows 可将 `python3` 换成 `py -3`。如果已经下载了单文件版 [inference_agent.py](https://raw.githubusercontent.com/YuanjiFFF/llm-inference-optimizer/main/inference_agent.py)，在文件所在目录执行最后一行即可。
+只需 Python 3.10 或更高版本及标准库，无需显卡、模型权重或 API 密钥。Windows 可将 `python3` 换成 `py -3`。也可以只下载 [inference_agent.py](inference_agent.py)，在文件所在目录执行最后一行。
 
 ```bash
 git clone https://github.com/YuanjiFFF/llm-inference-optimizer.git
 cd llm-inference-optimizer
-python3 inference_agent.py lab --demo
+python3 inference_agent.py lab --demo --summary zh
 ```
 
-查看输出中的三个字段。`fault.first.node` 应为 `kv_length`，`repair.replay.failed` 应为 `0`，`repair.reversed_order_equal` 应为 `true`。实验使用微型合成注意力模型，主动注入缓存错误。CPU 计时仅用于演示对照方法。
+[演示程序](scripts/lab.py)给一个微型注意力模型注入了缓存错误。请求 C 接手槽位 0 时，读到了请求 A 留下的 **18 个缓存位置**。这时 C 连第一个 token 都还没生成，内部状态就已经偏离参考结果。
 
-| 接下来可以试试 | 能看到什么 |
-| --- | --- |
-| `python3 inference_agent.py check` | 内置工具的离线自检结果 |
-| `python3 inference_agent.py start --demo` | 项目识别示例，列出已发现的配置和待确认的问题 |
-| `python3 inference_agent.py compare --demo` | 三轮性能对照示例，展示各轮波动、输出 token 核验结果和结论的局限 |
+![请求 C 应有 4 个 KV 缓存位置，实际却有 22 个。交接时重置槽位，清除了请求 A 残留的 18 个位置。](assets/cache-demo.zh-CN.svg)
 
-## 它能帮你解决什么问题
+```text
+CPU 合成实验 · 请求 C · 第 0 步 · 第 0 层
+kv_length  预期 4，实际 22，重置后 4
+重放通过 144 个检查点，3 条请求换序后输出一致
+```
 
-可以继续使用你现有的性能分析器、压测工具和推理服务。这套流程帮你决定**下一步改哪里、怎样验证、什么时候应该回退**。
+去掉 `--summary zh` 可以查看完整的 JSON 对照结果和 CPU 计时。这些数字只描述本次合成实验。
 
-| 遇到的问题 | 具体怎么查 | 操作指南 |
+## 手头有什么，就从哪里开始
+
+| 你现在有 | 第一步 | 能得到什么 |
 | --- | --- | --- |
-| 自研框架还不支持这个模型，从哪开始？ | 找到模型注册入口，核对权重映射与多卡切分，再用一条请求对齐参考实现。 | [模型适配](references/porting.md) · [源码定位](references/discovery.md) |
-| 为什么单条能答对，增大批量就出错？ | 固定后续 token 回放，交换请求顺序和槽位，核对 KV 缓存、递归状态与 MoE 专家选择。 | [数值核验](references/numerics.md) · [专家路由](references/routes.md) |
-| 为什么加速卡利用率上不去？ | 确认实际执行的后端，分别检查 CPU 回退、无效填充、跨卡等待和计算图编译。 | [设备与后端](references/backends.md) · [昇腾专项](references/ascend.md) |
-| PDF 处理变快了，有没有漏读内容？ | 核对页码、图片顺序、表格单位和引用，再分别测解析、OCR、视觉编码和生成耗时。 | [图片、PDF 与 Office](references/multimodal.md) |
-| tokens/s 涨了，用户真的更快拿到正确答案了吗？ | 等量回放测引擎速度，自然回答看每秒答对数和 P95 延迟，再验证突发流量。 | [公平对照](references/benchmark.md) · [服务验收](references/service.md) |
+| 推理项目和编程 Agent | [接入 Agent](#接入-agent) | 根据实际代码、测试和硬件制定实验方案 |
+| 本地项目目录 | [只读扫描项目](#只读扫描项目) | 找到候选模型和框架，列出配置冲突与待核实项 |
+| 只有一台服务器 | [核对目标环境](#从共享服务器开始) | 分清设备可见性、服务活动和资源分配 |
+| 压测表或截图 | [复核对比口径](references/benchmark.md) | 检查输入输出量、答案质量和尾延迟是否可比 |
+| 已启动的 HTTP 服务 | [核对接口要求](references/probe.md) | 确认能否直接做本机流式测试，接口不兼容时选用替代方案 |
 
-## 把失败的优化也留下来
+## 接入 Agent
 
-仓库收录 **37 条带适用条件的扩展**，以及来自 **10 家厂商的 16 条国产加速卡公开资料**。可以查阅 vLLM、SGLang、llama.cpp 的案例，也可以按昇腾、摩尔线程、寒武纪等硬件筛选。资料会区分实测结果与兼容性说明，只有同厂其他型号的记录时会单独标明。
-
-同一个算子换了矩阵形状，原先的提速就可能变成退化。每个项目都从自己的基线出发，先核对旧经验的适用条件，再逐项实验、保留回退路径。确定版本后，用[未参与调优的样本](references/holdout.md)独立验收。
+可以让能读取本地文件的 Agent 直接阅读完整仓库中的 [SKILL.md](SKILL.md)。如果想安装到项目里，把 `../my-engine` 换成**已有的待优化项目目录**，先预览安装位置。
 
 ```bash
-python3 inference_agent.py device-cases --hardware 910B3
-python3 inference_agent.py device-cases --modality vl
+python3 inference_agent.py install --agent codex --project "../my-engine" --dry-run
+```
+
+去掉 `--dry-run` 即可安装 `SKILL.md` 和 `inference_agent.py`。可选 `codex`、`claude`、`gemini`、`opencode` 或 `agents`，同一个客户端选一种即可。安装器不会覆盖已有同名目录。如果 Agent 没有自动识别，可以让它直接读取[安装路径](references/agents.md)下的 `SKILL.md`。
+
+**接入后，可以直接把这段话发给 Agent**
+
+> 用 llm-inference-optimizer 优化当前项目。先确认实际运行的模型、框架和硬件，保持精度不变。复现基线后，每次只试一项可回退的改动。告诉我哪些题的答案变了、吞吐和 P95 延迟怎么变、如何回退。只有查不到且会影响下一步的信息再问我。
+
+命令行工具负责检查和测量。Agent 根据已有权限改代码、跑测试，实际收益要在目标环境中验证。
+
+## 只读扫描项目
+
+```bash
+python3 inference_agent.py start --project "../my-engine" --goal optimize --no-quantization --no-speculative
+```
+
+同样将路径替换为实际项目目录。这条命令不导入项目代码、不加载权重、不启动服务。两个限制参数记录本次实验禁止量化和推测解码。需要交互补充信息时加 `--ask`。
+
+- 先看 `selected` 是否符合实际部署，再从 `notes` 查找配置冲突。
+- 如果有 `implementation.sites`，按候选文件和行号核对真实调用路径，再决定改哪里。
+- `questions` 中的问题优先从项目里查。静态扫描结束后，`runtime_verified` 仍为 `false`。
+
+## 从共享服务器开始
+
+在**目标主机或实际运行的容器**中使用单文件版运行下列命令。工具只能看到执行命令的环境。
+
+```bash
+python3 inference_agent.py environment-info
+python3 inference_agent.py device-cases --hardware S4000 --summary
+python3 inference_agent.py device-cases --hardware BR166C --summary
+```
+
+第一条命令读取本机运行环境线索，不会自动连接远程主机或查询实时流量。分别核实谁在占用显存、推理请求计数有没有增长、设备分配给了谁。短时间内没有请求，仍需确认设备可用范围。详见[共享设备检查](references/backends.md)。
+
+后两条命令查询离线资料。`device` 表示型号匹配，`vendor_only` 表示只找到同厂其他型号的资料。设计实验前还要查看 `entries` 和原始资料的适用范围。
+
+## 一项优化值不值得保留
+
+| 观察到的变化 | 决定是否保留前，先验证什么 |
+| --- | --- |
+| 批量增大后吞吐提升 | 固定后续 token 回放，交换槽位，核对 KV 缓存、递归状态与[专家选择](references/routes.md)，[定位第一处差异](references/numerics.md)。 |
+| 框架升级后 tokens/s 更高 | 用[等量回放](references/benchmark.md)测引擎速度。允许自然结束时，再看每秒答对数、截断和 P95 延迟。 |
+| PDF 处理变快 | 核对页码、图片顺序、表格单位和引用，[分别测量解析、OCR、视觉编码和生成耗时](references/multimodal.md)。 |
+| 某个矩阵形状的算子变快 | [复测相邻形状](references/transfer.md)，记录退化场景并保留回退路径。确定版本后用[未参与调优的样本](references/holdout.md)验收。 |
+
+仓库收录 **[37 条带适用条件的经验扩展](assets/extensions/)** 和 **[10 家厂商的 16 条国产加速卡公开资料](references/devices.md)**。[案例索引](references/public.md)包含 vLLM、SGLang 和 llama.cpp 的优化与退化记录。公开案例用于提出实验假设，项目实测另行报告。
+
+<details>
+<summary><strong>更多离线命令和可选依赖</strong></summary>
+
+```bash
+python3 inference_agent.py check
+python3 inference_agent.py start --demo
+python3 inference_agent.py compare --demo
 python3 inference_agent.py extensions --cases
 ```
 
-[公开实验](references/public.md) · [国产卡索引](references/devices.md) · [选择优化方向](references/optimization.md) · [跨项目复用经验](references/transfer.md)
+四条命令依次运行离线自检、项目识别演示、性能对照演示和公开案例复算。完整用法见[命令行指南](inference_agent.md)。
 
-## 交给 Agent
-
-两种接入方式任选一种。可以直接让能读取文件的 Agent 阅读完整仓库里的 [SKILL.md](SKILL.md)，也可以先预览项目级安装位置。将 `/path/to/project` 换成已有的**待优化推理项目目录**。
-
-```bash
-python3 inference_agent.py install --agent claude --project /path/to/project --dry-run
-```
-
-确认目标目录后，去掉 `--dry-run` 即可安装。可选 `claude`、`codex`、`gemini`、`opencode` 或 `agents`，具体位置见[跨 Agent 安装说明](references/agents.md)。接入后可以直接发送下面这段话。
-
-> 帮我优化当前推理项目。先识别实际使用的模型、推理框架和硬件，保持当前精度，不开启量化或推测解码。复现基线后，每次只试一项可回退的改动。告诉我哪些题的答案变了、吞吐和 P95 延迟怎么变、如何回退。只有查不到且会影响下一步的信息再问我。
-
-Agent 根据权限阅读代码、实施改动和执行测试。如果手里只有日志，也可以直接让它复核压测结果。目标硬件的实际性能需要上机测量。
-
-## 直接使用命令行
-
-```bash
-python3 inference_agent.py start --project /path/to/project --goal optimize --no-quantization --no-speculative
-```
-
-这条命令只读本地信息，不导入目标项目代码、不修改源码、不启动服务。两个限制参数用于记录实验约束。需要交互确认时加 `--ask`，接入新模型时用 `--goal port`，排查异常时用 `--goal diagnose`。更多用法见[命令行指南](inference_agent.md)。
-
-<details>
-<summary><strong>可选依赖与数据边界</strong></summary>
-
-离线演示和基础扫描只需 Python 标准库。文本 HTTP 采集使用 `aiohttp`，图片检查使用 `Pillow`，PDF 检查使用 `PyMuPDF`，OCR 需要本机 Tesseract 及相应语言包。按需安装即可。
-
-图文探针默认只在本地准备请求。显式添加 `--send` 才会把原图发给本机服务。实测前请核实目标地址、授权和资源预算。请勿将凭据、权重、原始请求、文档和私有运行记录提交到公开仓库或 Issue。
+文本 HTTP 采集需要 `aiohttp`，图片与 PDF 检查分别使用 `Pillow` 和 `PyMuPDF`，OCR 需要本机 Tesseract 及语言包。图文探针默认只在本地准备请求，显式添加 `--send` 才会把原图发给本机服务，发送前请核对目标地址。
 
 </details>
 
 ## 贡献一个案例
 
-能稳定复现的性能退化和提速同样值得记录。欢迎[提交 Issue](https://github.com/YuanjiFFF/llm-inference-optimizer/issues) 或按[扩展指南](references/extensions.md)添加案例。请注明模型版本、运行环境、硬件、精度、负载、基线、改动结果和回退条件，并给出一个**不适用**的场景。
+能稳定复现的性能退化和提速同样值得记录。欢迎[提交 Issue](https://github.com/YuanjiFFF/llm-inference-optimizer/issues) 或[添加经验扩展](references/extensions.md)。请注明版本、硬件、精度、负载、基线、观察到的变化和回退条件。提交前移除凭据、内部地址、原始请求和私有运行记录。
 
 <details>
 <summary><strong>验证源码并重新生成单文件版</strong></summary>
 
-先修改[脚本](scripts/)、[操作指南](references/)或[经验扩展](assets/extensions/)，再从仓库根目录执行以下命令。请使用尚不存在的输出文件名，核对生成结果后再更新仓库中的发行文件。
+先修改[脚本](scripts/)、[操作指南](references/)或[经验扩展](assets/extensions/)。使用尚不存在的输出文件名，核对生成结果并更新仓库中的发行文件后，再运行最后一项检查。
 
 ```bash
 python3 -B scripts/self_check.py
@@ -110,8 +126,10 @@ python3 -B rebuilt.py check
 python3 -B rebuilt.py guide > rebuilt.md
 ```
 
+```bash
+python3 -B tests/test_distribution.py
+```
+
 </details>
 
-## 许可证
-
-[MIT](LICENSE) © 2026 YuanjiFFF
+[MIT 许可证](LICENSE) © 2026 YuanjiFFF

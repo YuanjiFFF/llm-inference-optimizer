@@ -91,12 +91,17 @@ def detect():
         except Exception:
             continue  # Missing or unreadable metadata is not a runtime failure.
     nodes = _node_counts()
-    return {"evidence": "hints_only", "runtime_verified": False, "os": sys.platform,
+    return {"evidence": "hints_only", "scope": "current_process_environment",
+            "runtime_verified": False, "device_availability": "not_checked", "os": sys.platform,
             "python": ".".join(map(str, sys.version_info[:3])), "packages": packages,
             "device_nodes": nodes, "backend_hints":backend_clues(packages,nodes), **_visibility(os.environ, nodes)}
 
 
 def _test():
+    info = detect()
+    if (info["device_availability"] != "not_checked" or info["runtime_verified"]
+            or info["scope"] != "current_process_environment"):
+        raise RuntimeError("environment scope check failed")
     env = {"CUDA_VISIBLE_DEVICES": "GPU-abc123", "NVIDIA_VISIBLE_DEVICES": "0,1",
            "ASCEND_RT_VISIBLE_DEVICES": "4,5", "UNRELATED": "never_print"}
     result = _visibility(env, {"ascend": 1, "nvidia": 2})

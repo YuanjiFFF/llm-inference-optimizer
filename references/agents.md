@@ -45,4 +45,4 @@ python3 inference_agent.py install --agent claude --project .
 
 ## 维护者更新独立工具
 
-从标准目录运行 `python3 -B scripts/portable.py build --out inference_agent.py`，选用新的输出文件名。仅导出固定列表中的公开脚本、文档与内置经验，不扫描用户工作区、模型、密钥或私有扩展。用 `python3 inference_agent.py check` 验证。终端入口与原目录使用同一份算法。
+从仓库根目录运行 `python3 -B scripts/portable.py build --out rebuilt.py`，使用尚不存在的输出文件名。仅导出指定的脚本、文档与内置经验，不扫描用户工作区、模型、密钥或私有扩展。用 `python3 rebuilt.py check` 验证，执行 `python3 rebuilt.py guide` 核对配套说明。确认后再更新发行文件。

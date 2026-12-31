@@ -35,7 +35,9 @@ extensions --cases 离线复算公开报告的成对数据。用 docs public 查
 
 设备与运行时不明确时查看 docs backends。昇腾专项用 docs ascend。capacity --template 可生成每卡容量估算模板，timeline --trace trace.json 复核短时间线的重合区间。compare --demo-bracket 展示如何识别前后基线的波动。多轮实验通过 progress --run trial01 查看下一步，实际记录命令见 docs workflow。不同任务使用不同标识。执行者负责核实证据与恢复环境。
 
-lab --demo 在本地 CPU 运行一个小型合成例子，含缓存错误定位、修复路径验证与计时。没有加速卡也能验证流程。不可作为真实模型的性能报告。
+只有远程服务器、没有项目时，在获准访问的目标环境运行 environment-info，按 docs backends 核对实际设备、服务归属与可用资源。显存占用、请求活动和可分配资源要分别核实。没有源码时不要把工具目录当成待测项目。
+
+lab --demo --summary zh 复现缓存错误并给出简短结果，英文用 en。去掉 --summary zh 可读取完整 JSON 与示例计时。合成实验只能验证流程。
 
 ## 图片与文档
 

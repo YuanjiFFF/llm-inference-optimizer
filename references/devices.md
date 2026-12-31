@@ -5,12 +5,14 @@
 ```bash
 python3 -B "$SKILL_DIR/scripts/device_cases.py" --summary
 python3 -B "$SKILL_DIR/scripts/device_cases.py" --hardware 910B3
+python3 -B "$SKILL_DIR/scripts/device_cases.py" --hardware "摩尔线程 S4000" --summary
+python3 -B "$SKILL_DIR/scripts/device_cases.py" --hardware BR166C --summary
 python3 -B "$SKILL_DIR/scripts/device_cases.py" --modality vl
 python3 -B "$SKILL_DIR/scripts/device_cases.py" --modality ocr
 python3 -B "$SKILL_DIR/scripts/device_cases.py" --id s4000-ngram
 ```
 
-`scope=device` 只说明型号命中。`vendor_only` 表示只有同厂资料，例如查询 910B 时不能把 910B3 数据冒充本机成绩，查 BR166 时不可用 BR104 的分类吞吐作答。未命中时回到[新后端检查](backends.md)。多款硬件同时出现时，按实际执行进程和设备轨迹分别定位。启动参数只接收无空格的英文型号或型号别名，中文厂商名用查询工具。
+`scope=device` 只说明型号命中。加筛选条件后还要检查 `entries` 是否为空。`vendor_only` 表示只有同厂资料，例如查询 910B 时不能把 910B3 数据冒充本机成绩，查 BR166C 时不可用 BR104 的分类吞吐作答。未命中时回到[新后端检查](backends.md)。多款硬件同时出现时，按实际执行进程和设备轨迹分别定位。启动参数只接收无空格的英文型号或型号别名，中文厂商名用查询工具。
 
 | 设备 | 推荐查的证据 | 在目标服务先做什么 |
 |---|---|---|

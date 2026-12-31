@@ -12,11 +12,23 @@ LEVELS=("raw","report","secondary","support")
 FAMILIES={"ascend":"华为昇腾","huawei":"华为昇腾","昇腾":"华为昇腾","mlu":"寒武纪","cambricon":"寒武纪",
           "iluvatar":"天数智芯","dcu":"海光","hygon":"海光","enflame":"燧原","ppu":"平头哥",
           "xpu":"昆仑芯","kunlunxin":"昆仑芯","metax":"沐曦","musa":"摩尔线程","mtt":"摩尔线程",
-          "supa":"壁仞","biren":"壁仞"}
-RELATED={"910b":"华为昇腾","ascend910b":"华为昇腾","br166":"壁仞","br106":"壁仞","c500":"沐曦"}
+          "supa":"壁仞","biren":"壁仞","moorethreads":"摩尔线程"}
+RELATED={"910b":"华为昇腾","ascend910b":"华为昇腾","br166":"壁仞","br106":"壁仞","c500":"沐曦",
+         "br166c":"壁仞","166c":"壁仞","biren166c":"壁仞","birenbr166c":"壁仞",
+         "壁仞166c":"壁仞","壁仞br166c":"壁仞"}
 
 def norm(s):
     return re.sub(r"[\s._-]","",s.casefold())
+
+def device_names(record):
+    """Accept a known device name with an optional matching vendor prefix."""
+    vendor=record["vendor"]
+    prefixes={norm(vendor),*(alias for alias,name in FAMILIES.items() if name==vendor)}
+    for name in [record["device"],*record["aliases"]]:
+        full=norm(name)
+        yield full
+        for prefix in prefixes:
+            yield prefix+full
 
 def records():
     data=json.loads(FILE.read_text(encoding="utf8"))
@@ -43,7 +55,7 @@ def lookup(hardware=None,modality=None,evidence=None,identifier=None):
     data=records()
     scope="all"
     if q:
-        exact=[r for r in data if q in {norm(x) for x in [r["device"]]+r["aliases"]}]
+        exact=[r for r in data if q in device_names(r)]
         if exact:
             scope="device"
             data=exact
@@ -60,6 +72,8 @@ def brief(hardware):
     if not hardware:
         return None
     r=lookup(hardware)
+    vendors={d["vendor"] for d in r["entries"]}
+    r["vendor_hint"]=next(iter(vendors)) if len(vendors)==1 else None
     r["entries"]=[{k:d[k] for k in ("id","device","modality","evidence")} for d in r["entries"]]
     return r
 
@@ -77,6 +91,13 @@ def main():
         assert lookup("910b")["scope"]=="vendor_only" and not lookup("BR166","vl")["entries"]
         assert lookup("P800","ocr")["entries"][0]["evidence"]=="support" and not lookup("undefined")["entries"]
         assert lookup("mlu370_x8","vl")["entries"] and not lookup("S4000","vl")["entries"]
+        for name in ("摩尔线程 S4000","Moore Threads S4000","MTT-S4000"):
+            assert lookup(name)==lookup("S4000")
+        for name in ("BR166C","壁仞 166C","Biren BR-166C"):
+            hit=lookup(name)
+            assert hit["scope"]=="vendor_only" and not hit["verified_on_target"]
+            assert all(r["vendor"]=="壁仞" for r in hit["entries"])
+        assert lookup("Biren S4000")["scope"]=="unmatched"
         print(json.dumps(dict(self_test="pass",evidence_records=len(records()))))
         return
     result=lookup(a.hardware,a.modality,a.evidence,a.id)

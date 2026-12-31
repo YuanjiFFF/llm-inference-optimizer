@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # inference-agent-cli: built-in diagnostics
 """Portable inference utilities for any agent with local Python 3.10+.
-Run 'guide' for the workflow, 'check' to test offline or 'start --project . --goal optimize'.
+Try 'lab --demo --summary en' (or 'zh'), 'check' or 'start --project . --goal optimize'.
+Run 'guide' for the workflow and 'environment-info' on the target host for local hints.
 No host application, provider SDK, network connection or account required for offline tools.
 """
 import argparse
@@ -59,7 +60,9 @@ extensions --cases 离线复算公开报告的成对数据。用 docs public 查
 
 设备与运行时不明确时查看 docs backends。昇腾专项用 docs ascend。capacity --template 可生成每卡容量估算模板，timeline --trace trace.json 复核短时间线的重合区间。compare --demo-bracket 展示如何识别前后基线的波动。多轮实验通过 progress --run trial01 查看下一步，实际记录命令见 docs workflow。不同任务使用不同标识。执行者负责核实证据与恢复环境。
 
-lab --demo 在本地 CPU 运行一个小型合成例子，含缓存错误定位、修复路径验证与计时。没有加速卡也能验证流程。不可作为真实模型的性能报告。
+只有远程服务器、没有项目时，在获准访问的目标环境运行 environment-info，按 docs backends 核对实际设备、服务归属与可用资源。显存占用、请求活动和可分配资源要分别核实。没有源码时不要把工具目录当成待测项目。
+
+lab --demo --summary zh 复现缓存错误并给出简短结果，英文用 en。去掉 --summary zh 可读取完整 JSON 与示例计时。合成实验只能验证流程。
 
 ## 图片与文档
 
@@ -105,23 +108,42 @@ def install(args):
     parser.add_argument("--project",type=Path,default=Path.cwd())
     parser.add_argument("--dry-run",action="store_true")
     opts=parser.parse_args(args)
-    root=opts.project.resolve(strict=True)
+    try:
+        root=opts.project.expanduser().resolve(strict=True)
+    except (OSError,RuntimeError):
+        parser.error("Cannot open --project. 请将 --project 换成实际存在且可访问的项目目录。")
     if not root.is_dir():
-        parser.error("需要一个已存在的项目目录")
+        parser.error("--project must be a directory. 请指定项目目录。")
     dest=root/PLATFORMS[opts.agent]/"skills"/SLUG
     for part in (dest.parent.parent,dest.parent,dest):
         if part.is_symlink() or not part.resolve().is_relative_to(root):
-            parser.error("拒绝通过链接写入项目入口")
+            parser.error("Refusing a linked installation path. 请使用无符号链接的项目入口。")
+        if part.exists() and not part.is_dir():
+            parser.error("A file blocks the installation path. 安装路径与已有文件冲突。")
     if dest.exists():
-        parser.error("已有同名目录，未覆盖")
+        parser.error("Already installed or directory exists. 已有同名目录，未覆盖。")
     if not opts.dry_run:
         # Only these two files in a new directory. No project configuration is changed.
-        source=Path(__file__).read_bytes()
-        dest.mkdir(parents=True,exist_ok=False)
-        with (dest/PROGRAM).open("xb") as f:
-            f.write(source)
-        with (dest/"SKILL.md").open("x",encoding="utf-8",newline="\n") as f:
-            f.write(adapter())
+        try:
+            source=Path(__file__).read_bytes()
+            dest.mkdir(parents=True,exist_ok=False)
+        except OSError:
+            parser.error("Cannot create the adapter. 请检查安装目录与写入权限。")
+        created=[]
+        try:
+            for file,content in ((dest/PROGRAM,source),(dest/"SKILL.md",adapter().encode("utf-8"))):
+                with file.open("xb") as f:
+                    created.append(file)
+                    f.write(content)
+        except OSError:
+            # Only remove files that this invocation created, never a pre-existing entry.
+            try:
+                for file in created:
+                    file.unlink(missing_ok=True)
+                dest.rmdir()
+            except OSError:
+                parser.error("Incomplete install. 写入失败，请检查项目中的残留文件。")
+            parser.error("Install failed. 请检查可用空间和项目目录权限。")
     print(json.dumps(dict(directory=str(dest),files=["SKILL.md",PROGRAM],written=not opts.dry_run),ensure_ascii=False))
     return 0
 
